@@ -345,6 +345,17 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-tooltip\{[^}]*pointer-events:none/)
   assert.match(CSS, /\.dtt-tooltip\{[^}]*position:absolute/)
   assert.match(CSS, /\.dtt-tooltip\{[^}]*z-index:1/)
+  // the card fades in/out through a visible class: hidden base state,
+  // shown while hovering; the transition only moves opacity/visibility —
+  // the inline left/top stays instant so following the pointer never lags
+  assert.match(CSS, /\.dtt-tooltip\{[^}]*opacity:0;/)
+  assert.match(CSS, /\.dtt-tooltip\{[^}]*visibility:hidden;/)
+  // ECharts-like timing: 0.2s cubic-bezier fade, 100ms hideDelay on the
+  // way out (visibility clears after the delay finishes)
+  assert.match(CSS, /\.dtt-tooltip\{[^}]*transition:opacity 200ms cubic-bezier\(0\.23,1,0\.32,1\) 100ms,visibility 0s linear 300ms;/)
+  assert.match(CSS, /\.dtt-tooltip-visible\{opacity:1;visibility:visible;transition:opacity 200ms cubic-bezier\(0\.23,1,0\.32,1\) 0s,visibility 0s linear 0s;\}/)
+  // reduced motion switches the fade off: the card shows/hides instantly
+  assert.match(CSS, /@media \(prefers-reduced-motion:reduce\)\{[^@]*\.dtt-tooltip\{transition:none;\}/)
   // the card is placed by the inline left/top style that follows the
   // pointer: the stylesheet must not pin a top edge or re-center it
   // behind that inline style
@@ -824,7 +835,9 @@ test('modal: closed renders nothing; open renders the full dashboard (today + 7 
   assert.equal(legend.children[1].children[0].props.className, 'dtt-legend-line')
   assert.equal(legend.children[1].children[1], '请求数（线）')
 
-  // the chart container rides a canvas and no tooltip while nothing hovers
+  // the chart container rides a canvas and the always-mounted tooltip:
+  // hidden (no visible class) while nothing hovers, so the first hover
+  // can fade the card in through the CSS transition
   const chartBlock = week.children[2]
   assert.match(chartBlock.props.className, /dtt-chart/)
   assert.equal(typeof chartBlock.props.onPointerMove, 'function')
@@ -833,7 +846,10 @@ test('modal: closed renders nothing; open renders the full dashboard (today + 7 
   assert.equal(findTag(chartBlock, 'canvas').length, 1)
   assert.equal(findTag(chartBlock, 'canvas')[0].props.className, 'dtt-chart-canvas')
   assert.equal(findTag(chartBlock, 'canvas')[0].props['aria-hidden'], 'true')
-  assert.equal(chartBlock.children.length, 1) // canvas only, no tooltip yet
+  assert.equal(chartBlock.children.length, 2) // canvas + hidden tooltip
+  const hiddenTooltip = findTag(chartBlock, 'div').find((node) => node.props.className === 'dtt-tooltip')
+  assert.ok(hiddenTooltip, 'the tooltip stays mounted for the fade transition')
+  assert.equal(hiddenTooltip.props.className, 'dtt-tooltip')
 
   // details: collapsed by default (wrapper exists, table does not)
   const details = dialog.children[4]
@@ -1008,8 +1024,9 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   // hover the last day (today): tooltip with exact values + the 今天 marker
   chartBlock.props.onPointerMove({ offsetX: slotCenterOf(6), currentTarget: target })
   const hovered = Modal()
-  const tooltip = findTag(hovered, 'div').find((node) => node.props.className === 'dtt-tooltip')
+  const tooltip = findTag(hovered, 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
   assert.ok(tooltip, 'tooltip renders while hovering')
+  assert.match(tooltip.props.className, /dtt-tooltip-visible/)
   // the card follows the pointer. The tooltip is not mounted yet (fake
   // React), so the conservative fallback size (150×110) drives the
   // placement: 252.57 + 12 + 150 overflows the 320px container → the
@@ -1033,7 +1050,7 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   // pointer down maps too, and hovering an earlier day swaps the content
   chartBlock.props.onPointerDown({ offsetX: slotCenterOf(1), currentTarget: target })
   const day1 = Modal()
-  const tooltip1 = findTag(day1, 'div').find((node) => node.props.className === 'dtt-tooltip')
+  const tooltip1 = findTag(day1, 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
   // 98.29 + 12 + 150 fits inside 320px: the card stays on the right
   assert.deepEqual(tooltip1.props.style, { left: '110px', top: '35px' })
   const text1 = []
@@ -1049,7 +1066,7 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   // moving inside the same date slot keeps following the pointer — the
   // position updates even though the hovered day (and content) does not
   const tooltipTextOf = (tree) => {
-    const node = findTag(tree, 'div').find((item) => item.props.className === 'dtt-tooltip')
+    const node = findTag(tree, 'div').find((item) => String(item.props.className).includes('dtt-tooltip'))
     const text = []
     const walk = (item) => {
       if (!item || typeof item !== 'object') return
@@ -1076,10 +1093,17 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   assert.equal(above.text, same1.text)
   assert.deepEqual(above.node.props.style, { left: '162px', top: '53px' })
 
-  // leaving the chart hides the tooltip
+  // leaving the chart starts the fade-out: the tooltip stays mounted at
+  // the last position with the last hovered day's content, only the
+  // visible class drops (opacity fades after the 100ms hideDelay,
+  // visibility clears once the fade finished)
   chartBlock.props.onPointerLeave()
   const left = Modal()
-  assert.equal(findTag(left, 'div').some((node) => node.props.className === 'dtt-tooltip'), false)
+  const fading = tooltipTextOf(left)
+  assert.ok(fading.node, 'the tooltip stays mounted while fading out')
+  assert.equal(fading.node.props.className, 'dtt-tooltip')
+  assert.match(fading.text, /12-12/) // the last hovered day's content lingers
+  assert.deepEqual(fading.node.props.style, { left: '162px', top: '53px' }) // position kept
 })
 
 test('modal: stale note rides ready data; Esc closes and cleanup resets transient state', async () => {
@@ -1133,7 +1157,7 @@ test('modal: stale note rides ready data; Esc closes and cleanup resets transien
     assert.equal(freshModal().children[0].children[4].props.className.includes('dtt-details-closed'), false)
     const chartBlock = findTag(freshTree, 'div').find((node) => node.props.className === 'dtt-chart')
     chartBlock.props.onPointerMove({ offsetX: 200, currentTarget: { clientWidth: 320, clientHeight: 180 } })
-    assert.ok(findTag(freshModal(), 'div').some((node) => node.props.className === 'dtt-tooltip'))
+    assert.match(findTag(freshModal(), 'div').find((node) => String(node.props.className).includes('dtt-tooltip')).props.className, /dtt-tooltip-visible/)
     // run the lifecycle effect and its cleanup: details + hover reset for the next open
     harness.effects.length = 0
     freshModal()
@@ -1146,7 +1170,12 @@ test('modal: stale note rides ready data; Esc closes and cleanup resets transien
     const reopened = freshModal()
     const reopenedDetails = findTag(reopened, 'div').find((node) => node.props.id === 'dtt-details-table')
     assert.match(reopenedDetails.props.className, /dtt-details-closed/)
-    assert.equal(findTag(reopened, 'div').some((node) => node.props.className === 'dtt-tooltip'), false)
+    // the tooltip stays mounted (ready for the next fade-in) but hidden,
+    // and the closure state is reset: no visible class, no stale content
+    const reopenedTip = findTag(reopened, 'div').find((node) => node.props.className === 'dtt-tooltip')
+    assert.ok(reopenedTip, 'the tooltip stays mounted for the next fade-in')
+    assert.equal(reopenedTip.props.className, 'dtt-tooltip')
+    assert.deepEqual(reopenedTip.children, [])
     // after cleanup the keydown listener is gone: no throw, state unchanged
     assert.equal(listeners.keydown, undefined)
   } finally {
@@ -1380,14 +1409,16 @@ test('chart: hitTestDay maps an x to the slot under it', async () => {
 })
 
 function recordingCtx() {
-  const calls = { clearRect: [], fillRect: [], fillText: [], arcs: [], strokes: 0, fills: 0, moveTo: [], lineTo: [], begins: 0 }
+  const calls = { clearRect: [], fillRect: [], fillText: [], arcs: [], strokes: 0, fills: 0, moveTo: [], lineTo: [], begins: 0, order: [] }
   const ctx = {
-    clearRect: (...args) => calls.clearRect.push(args),
-    fillRect: (...args) => calls.fillRect.push(args),
-    fillText: (...args) => calls.fillText.push(args),
-    arc: (...args) => calls.arcs.push(args),
-    stroke: () => { calls.strokes += 1 },
-    fill: () => { calls.fills += 1 },
+    clearRect: (...args) => { calls.clearRect.push(args); calls.order.push('clearRect') },
+    // the trailing elements are the globalAlpha and fillStyle at call
+    // time, so weight driven alpha/color assertions ride the same recording
+    fillRect: (...args) => { calls.fillRect.push([...args, ctx.globalAlpha, ctx.fillStyle]); calls.order.push('fillRect') },
+    fillText: (...args) => { calls.fillText.push(args); calls.order.push('fillText') },
+    arc: (...args) => calls.arcs.push([...args, ctx.globalAlpha, ctx.fillStyle]),
+    stroke: () => { calls.strokes += 1; calls.order.push('stroke') },
+    fill: () => { calls.fills += 1; calls.order.push('fill') },
     beginPath: () => { calls.begins += 1 },
     moveTo: (...args) => calls.moveTo.push(args),
     lineTo: (...args) => calls.lineTo.push(args),
@@ -1415,6 +1446,7 @@ test('chart: drawChart paints band, grid, bars, line, dots and tick labels', asy
   const colors = { bar: '#0af', line: '#333', grid: '#eee', text: '#888', hover: 'rgba(1,1,1,0.1)' }
   drawChart(ctx, geometry, days, {
     hoverIndex: 2,
+    hoverBand: { visible: true, position: 2 },
     colors,
     labels: {
       left: (value) => `L${Math.round(value)}`,
@@ -1424,12 +1456,22 @@ test('chart: drawChart paints band, grid, bars, line, dots and tick labels', asy
   })
 
   assert.ok(calls.clearRect.length >= 1)
-  // hover reference band behind the hovered slot
-  assert.ok(calls.fillRect.length >= 1)
   // 4 grid line strokes + 1 polyline stroke
   assert.equal(calls.strokes, 5)
-  // 7 bars filled
+  // 7 bars + 1 single slot-wide shadow band (drawn after the series)
   assert.equal(calls.fillRect.length - 1, 7) // 1 band + 7 bars
+  // the band rides one fractional slot position: x at slot 2, full plot size
+  const band = calls.fillRect[7]
+  assert.ok(Math.abs(band[0] - (52 + (216 / 7) * 2)) < 1e-9)
+  assert.equal(band[1], 12)
+  assert.ok(Math.abs(band[2] - 216 / 7) < 1e-9)
+  assert.equal(band[3], 144)
+  assert.equal(band[4], 1)
+  assert.equal(band[5], 'rgba(1,1,1,0.1)')
+  // order: bars and dots first, then the band, then the labels
+  const bandAt = calls.order.lastIndexOf('fillRect')
+  assert.ok(calls.order.lastIndexOf('fill') < bandAt)
+  assert.ok(bandAt < calls.order.indexOf('fillText'))
   // paths: 4 grid line starts + 1 line start; 4 grid line ends + 6 line points
   assert.equal(calls.moveTo.length, 5)
   assert.equal(calls.lineTo.length, 10)
@@ -1441,7 +1483,7 @@ test('chart: drawChart paints band, grid, bars, line, dots and tick labels', asy
   assert.deepEqual(calls.fillText.slice(8).map((call) => call[0]), days.map((day) => day.date.slice(5)))
 })
 
-test('chart: drawChart dims the other bars on hover and highlights the hovered dot', async () => {
+test('chart: drawChart emphasizes the hovered bar color and enlarges its dot', async () => {
   const { layoutChart, drawChart } = harness.mods.get('client.chart.js').exports
   const days = new Array(7).fill(null).map((_, index) => ({ tokens: index, calls: index }))
   const geometry = layoutChart(320, 180, days)
@@ -1449,14 +1491,208 @@ test('chart: drawChart dims the other bars on hover and highlights the hovered d
   drawChart(ctx, geometry, days, { hoverIndex: 3, colors: {} })
   // no labels supplied: only the shapes are drawn
   assert.equal(calls.fillText.length, 0)
-  assert.ok(calls.fillRect.length >= 8)
+  assert.equal(calls.fillRect.length, 7) // bars only: the band is its own option
   assert.equal(calls.arcs.length, 7)
-  // without hover: full alpha everywhere, one uniform dot size
+  // the hovered bar lifts its color; every bar stays fully opaque and the
+  // rest keep their exact idle fill (no dimming, no opacity change)
+  assert.equal(calls.fillRect[3][5], 'rgb(65, 143, 255)')
+  assert.ok(calls.fillRect.every((call) => call[4] === 1))
+  assert.deepEqual(calls.fillRect.filter((_, index) => index !== 3).map((call) => call[5]), new Array(6).fill('#3b82f6'))
+  assert.deepEqual(calls.arcs.map((arc) => arc[2]), [2.5, 2.5, 2.5, 4, 2.5, 2.5, 2.5])
+  // without hover: full alpha everywhere, uniform color and dot size
   const { ctx: ctx2, calls: calls2 } = recordingCtx()
   drawChart(ctx2, geometry, days, { colors: {} })
+  assert.equal(calls2.fillRect.length, 7)
+  assert.ok(calls2.fillRect.every((call) => call[4] === 1 && call[5] === '#3b82f6'))
   assert.equal(calls2.arcs.length, 7)
   assert.ok(new Set(calls2.arcs.map((arc) => arc[2])).size === 1)
 })
+
+test('chart: hover weight helpers target slots and interpolate continuously', async () => {
+  const { hoverWeightTargets, interpolateHoverWeights, easeHover } = harness.mods.get('client.chart.js').exports
+
+  // targets: one hot slot, everything else cold
+  assert.deepEqual(hoverWeightTargets(7, 3), [0, 0, 0, 1, 0, 0, 0])
+  assert.deepEqual(hoverWeightTargets(3, null), [0, 0, 0])
+  for (const bad of [-1, 7, 1.5, NaN, '2', null]) {
+    assert.deepEqual(hoverWeightTargets(3, bad), [0, 0, 0])
+  }
+  assert.deepEqual(hoverWeightTargets(0, 0), [])
+  for (const bad of [null, -1, 1.5, '7']) {
+    assert.deepEqual(hoverWeightTargets(bad, 0), [])
+  }
+
+  // 0→1 and 1→0 ride the same interpolation
+  assert.deepEqual(interpolateHoverWeights([0], [1], 0), [0])
+  assert.deepEqual(interpolateHoverWeights([0], [1], 1), [1])
+  assert.deepEqual(interpolateHoverWeights([1], [0], 0.25), [0.75])
+  // A→B crossing: both slots move symmetrically
+  assert.deepEqual(interpolateHoverWeights([1, 0], [0, 1], 0.5), [0.5, 0.5])
+  // a mid-flight switch continues from the current weights, no jump
+  assert.deepEqual(interpolateHoverWeights([0.5], [1], 0.5), [0.75])
+  // progress clamps into [0,1]
+  assert.deepEqual(interpolateHoverWeights([0], [1], -1), [0])
+  assert.deepEqual(interpolateHoverWeights([0], [1], 2), [1])
+  // non-finite / out-of-range weights normalize into [0,1]
+  assert.deepEqual(interpolateHoverWeights([NaN, 2, -1, 'x'], [1, 0, 0, 1], 1), [1, 0, 0, 1])
+  assert.deepEqual(interpolateHoverWeights([NaN, 2], [1, 0], NaN), [0, 1])
+  // shorter lists pad with zero
+  assert.deepEqual(interpolateHoverWeights([1], [0, 1], 0), [1, 0])
+
+  // the easing is a fast-start ease-out (easeOutCubic): visible from the
+  // first frames, smooth settle — no dead 30-40ms at the start
+  assert.equal(easeHover(0), 0)
+  assert.equal(easeHover(1), 1)
+  assert.equal(easeHover(0.5), 0.875)
+  assert.ok(easeHover(0.1) > 0.1, 'the first frames already move')
+  assert.ok(Math.abs(easeHover(0.25) - 0.578125) < 1e-9)
+  assert.ok(easeHover(0.25) < easeHover(0.5) && easeHover(0.5) < easeHover(0.75))
+  assert.equal(easeHover(NaN), 0)
+  assert.equal(easeHover(-1), 0)
+  assert.equal(easeHover(2), 1)
+
+  // the first-frame clock cap: a blocked main thread must not swallow
+  // the fade — the first drawn frame runs at most one frame interval
+  const { capFirstElapsed, HOVER_FIRST_FRAME_MS } = harness.mods.get('client.chart.js').exports
+  assert.equal(HOVER_FIRST_FRAME_MS, 16)
+  assert.equal(capFirstElapsed(0), 0)
+  assert.equal(capFirstElapsed(5), 5)
+  assert.equal(capFirstElapsed(16), 16)
+  assert.equal(capFirstElapsed(75), 16) // a 75ms block reads as one frame
+  for (const bad of [NaN, Infinity, -3, 'x', null]) {
+    assert.equal(capFirstElapsed(bad), 0)
+  }
+
+  // the band slide easing: exponentialOut — very fast start, gentle settle
+  const { easeBand, emphasizeColor } = harness.mods.get('client.chart.js').exports
+  assert.equal(easeBand(0), 0)
+  assert.ok(Math.abs(easeBand(0.25) - (1 - Math.pow(2, -2.5))) < 1e-9)
+  assert.ok(Math.abs(easeBand(0.5) - (1 - Math.pow(2, -5))) < 1e-9)
+  assert.equal(easeBand(1), 1)
+  assert.ok(easeBand(0.25) < easeBand(0.5) && easeBand(0.5) < easeBand(0.75) && easeBand(0.75) < 1)
+  assert.equal(easeBand(-1), 0)
+  assert.equal(easeBand(2), 1)
+  assert.equal(easeBand(NaN), 0)
+
+  // the bar emphasis color: each channel lifts by 10% of the weight and
+  // clamps at 255, the alpha survives
+  assert.equal(emphasizeColor('#3b82f6', 1), 'rgb(65, 143, 255)')
+  assert.equal(emphasizeColor('#5070dd', 1), 'rgb(88, 123, 243)')
+  assert.equal(emphasizeColor('#3b82f6', 0.5), 'rgb(62, 137, 255)')
+  assert.equal(emphasizeColor('#3b82f6', 0), '#3b82f6') // weight 0: untouched
+  assert.equal(emphasizeColor('#3b82f6', -1), '#3b82f6')
+  assert.equal(emphasizeColor('#3b82f6', NaN), '#3b82f6')
+  assert.equal(emphasizeColor('#f00', 1), 'rgb(255, 0, 0)')
+  assert.equal(emphasizeColor('rgba(80, 112, 221, 0.5)', 1), 'rgba(88, 123, 243, 0.5)')
+  assert.equal(emphasizeColor('rgb(80 112 221)', 1), 'rgb(88, 123, 243)')
+  assert.equal(emphasizeColor('rgb(300, 0, 0)', 1), 'rgb(255, 0, 0)')
+  assert.equal(emphasizeColor('#5070dd80', 1), `rgba(88, 123, 243, ${0x80 / 255})`)
+  assert.equal(emphasizeColor('not-a-color', 1), 'not-a-color')
+  assert.equal(emphasizeColor('', 1), '')
+  assert.equal(emphasizeColor(null, 1), null)
+
+  // CSS color-mix (the real theme token's bar color): weights lift the
+  // mixed base — the actual `color-mix(in srgb, #4f8cff 55%, #ffffff)`
+  // mixes to rgb(158, 192, 255) before the lift
+  const mixToken = 'color-mix(in srgb, #4f8cff 55%, #ffffff)'
+  assert.equal(emphasizeColor(mixToken, 0), mixToken) // weight 0: untouched
+  assert.equal(emphasizeColor(mixToken, 0.25), 'rgb(162, 197, 255)')
+  assert.equal(emphasizeColor(mixToken, 0.5), 'rgb(166, 202, 255)')
+  assert.equal(emphasizeColor(mixToken, 1), 'rgb(174, 211, 255)')
+  // default percentages: 50/50
+  assert.equal(emphasizeColor('color-mix(in srgb, #000000, #ffffff)', 0.5), 'rgb(134, 134, 134)')
+  // one percentage: the other side completes to 100
+  assert.equal(emphasizeColor('color-mix(in srgb, #ff0000 30%, #0000ff)', 1), 'rgb(85, 0, 197)')
+  // sum > 100 normalizes the two weights
+  assert.equal(emphasizeColor('color-mix(in srgb, #ff0000 70%, #0000ff 70%)', 1), 'rgb(141, 0, 141)')
+  // sum < 100 scales the result alpha by the missing share (CSS spec)
+  assert.equal(emphasizeColor('color-mix(in srgb, #ff0000 50%, #0000ff 25%)', 1), 'rgba(187, 0, 94, 0.5625)')
+  // alpha survives the mix: rgba() sides and alpha-carrying hex. Mixing
+  // two whites keeps white (premultiplied interpolation) while the alpha
+  // averages — the CSS-correct result, not a grey
+  assert.equal(emphasizeColor('color-mix(in srgb, rgba(255, 0, 0, 0.5), #0000ff)', 0.5), 'rgba(89, 0, 179, 0.75)')
+  assert.equal(emphasizeColor('color-mix(in srgb, #ffffff14, #ffffff)', 1), `rgba(255, 255, 255, ${(0x14 / 255) * 0.5 + 0.5})`)
+  // nested color-mix sides resolve recursively
+  assert.equal(emphasizeColor('color-mix(in srgb, color-mix(in srgb, #ff0000, #0000ff), #ffffff)', 1), 'rgb(211, 141, 211)')
+  // a few cheap named colors work too
+  assert.equal(emphasizeColor('color-mix(in srgb, white, black)', 1), 'rgb(141, 141, 141)')
+  assert.equal(emphasizeColor('white', 1), 'rgb(255, 255, 255)')
+  assert.equal(emphasizeColor('transparent', 1), 'rgba(0, 0, 0, 0)')
+  // unsupported color spaces, wrong arity, out-of-range/invalid parts all
+  // fall back to the original string (no lift, no throw)
+  for (const bad of [
+    'color-mix(in oklch, #ffffff, #000000)',
+    'color-mix(in srgb, #ffffff)',
+    'color-mix(in srgb, #ffffff, #000000, #00ff00)',
+    'color-mix(in srgb, #ffffff 120%, #000000)',
+    'color-mix(in srgb, bogus, #000000)',
+  ]) {
+    assert.equal(emphasizeColor(bad, 1), bad)
+  }
+})
+
+test('chart: drawChart renders hoverWeights and one sliding hoverBand', async () => {
+  const { layoutChart, drawChart, hoverWeightTargets } = harness.mods.get('client.chart.js').exports
+  const days = new Array(7).fill(null).map((_, index) => ({ tokens: index, calls: index }))
+  const geometry = layoutChart(320, 180, days)
+  const slotW = 216 / 7
+
+  // full weight at slot 3: only that bar's color lifts — every bar stays
+  // fully opaque, the others keep their exact idle fill, and the hovered
+  // dot grows to 4 (no dimming, no band without the hoverBand option)
+  const full = recordingCtx()
+  drawChart(full.ctx, geometry, days, { hoverWeights: hoverWeightTargets(7, 3), colors: {} })
+  assert.equal(full.calls.fillRect.length, 7) // bars only
+  assert.ok(full.calls.fillRect.every((call) => call[4] === 1))
+  assert.equal(full.calls.fillRect[3][5], 'rgb(65, 143, 255)')
+  assert.deepEqual(full.calls.fillRect.filter((_, index) => index !== 3).map((call) => call[5]), new Array(6).fill('#3b82f6'))
+  assert.deepEqual(full.calls.arcs.map((arc) => arc[2]), [2.5, 2.5, 2.5, 4, 2.5, 2.5, 2.5])
+
+  // partial weight: the hovered bar rides emphasizeColor mid-way, the
+  // rest stay untouched
+  const partial = recordingCtx()
+  drawChart(partial.ctx, geometry, days, { hoverWeights: [0.5, 0, 0, 0, 0, 0, 0], colors: {} })
+  assert.equal(partial.calls.fillRect[0][5], 'rgb(62, 137, 255)')
+  assert.deepEqual(partial.calls.fillRect.slice(1).map((call) => call[5]), new Array(6).fill('#3b82f6'))
+  assert.deepEqual(partial.calls.arcs.map((arc) => arc[2]), [3.25, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5])
+
+  // the hover band: ONE slot-wide band over the series, riding a
+  // fractional slot position
+  const band = recordingCtx()
+  drawChart(band.ctx, geometry, days, {
+    hoverWeights: hoverWeightTargets(7, 2),
+    hoverBand: { visible: true, position: 2 },
+    colors: { hover: 'rgba(9,9,9,0.5)' },
+  })
+  assert.equal(band.calls.fillRect.length, 8) // 7 bars + 1 band
+  const bandRect = band.calls.fillRect[7]
+  assert.ok(Math.abs(bandRect[0] - (52 + slotW * 2)) < 1e-9)
+  assert.equal(bandRect[1], 12)
+  assert.ok(Math.abs(bandRect[2] - slotW) < 1e-9)
+  assert.equal(bandRect[3], 144)
+  assert.equal(bandRect[4], 1)
+  assert.equal(bandRect[5], 'rgba(9,9,9,0.5)')
+  assert.ok(band.calls.order.lastIndexOf('fill') < band.calls.order.lastIndexOf('fillRect'))
+
+  // fractional positions slide across the slots; out-of-range clamps
+  const cases = [[3.25, 52 + slotW * 3.25], [6, 52 + slotW * 6], [10, 52 + slotW * 6], [-2, 52], [NaN, 52]]
+  for (const [position, x] of cases) {
+    const frame = recordingCtx()
+    drawChart(frame.ctx, geometry, days, { hoverBand: { visible: true, position }, colors: {} })
+    assert.equal(frame.calls.fillRect.length, 8)
+    assert.ok(Math.abs(frame.calls.fillRect[7][0] - x) < 1e-9, `band x for position ${position}`)
+    assert.equal(frame.calls.fillRect[7][4], 1)
+  }
+
+  // an invisible or absent band draws nothing
+  const hidden = recordingCtx()
+  drawChart(hidden.ctx, geometry, days, { hoverBand: { visible: false, position: 2 }, colors: {} })
+  assert.equal(hidden.calls.fillRect.length, 7)
+  const none = recordingCtx()
+  drawChart(none.ctx, geometry, days, { colors: {} })
+  assert.equal(none.calls.fillRect.length, 7)
+})
+
 
 test('chart: colors resolve from theme tokens with per-token fallbacks', async () => {
   const { resolveChartColors, COLOR_TOKENS } = harness.mods.get('client.chart.js').exports
@@ -1495,6 +1731,59 @@ test('modal: chartXLabels marks only the last day when it is the snapshot date',
   for (const bad of [null, undefined, 'x', 42]) {
     assert.deepEqual(chartXLabels(bad, '2026-12-15', t, format), [])
   }
+})
+
+test('modal: bandNext drives the shadow band with slot memory and no same-slot restarts', async () => {
+  const { bandNext } = harness.mods.get('client.modal.js').exports
+  const band = (state) => ({ visible: false, target: null, position: null, slide: false, from: null, to: null, ...state })
+
+  // first entry: appear right at the hovered slot, no slide
+  let next = bandNext(band({}), 2)
+  assert.equal(next.changed, true)
+  assert.deepEqual([next.visible, next.target, next.position, next.slide], [true, 2, 2, false])
+
+  // same slot while idle: nothing changes at all
+  next = bandNext(band({ visible: true, target: 2, position: 2 }), 2)
+  assert.equal(next.changed, false)
+
+  // mid-slide: a move inside the target slot leaves everything untouched
+  // (even the in-flight fractional position), a move to another slot
+  // continues the slide from the live position instead of restarting
+  const sliding = band({ visible: true, target: 2, position: 1.5, slide: true, from: 1, to: 2 })
+  next = bandNext(sliding, 2)
+  assert.equal(next.changed, false)
+  next = bandNext(sliding, 3)
+  assert.equal(next.changed, true)
+  assert.deepEqual([next.visible, next.target, next.slide], [true, 3, true])
+  assert.equal(next.from, 1.5) // from the live fractional position
+  assert.equal(next.to, 3)
+  assert.equal(next.position, 1.5)
+
+  // leaving hides instantly but keeps the last (fractional) position as
+  // the slide origin; leaving while already hidden is a no-op
+  next = bandNext(sliding, null)
+  assert.equal(next.changed, true)
+  assert.deepEqual([next.visible, next.target, next.slide, next.from, next.to], [false, null, false, null, null])
+  assert.equal(next.position, 1.5)
+  next = bandNext(band({ visible: false, target: null, position: 1.5 }), null)
+  assert.equal(next.changed, false)
+
+  // re-entering: slide from the remembered position to the new slot; the
+  // same slot reappears in place without sliding
+  next = bandNext(band({ visible: false, target: null, position: 1.5 }), 3)
+  assert.equal(next.changed, true)
+  assert.deepEqual([next.visible, next.target, next.slide, next.from, next.to], [true, 3, true, 1.5, 3])
+  assert.equal(next.position, 1.5)
+  next = bandNext(band({ visible: false, target: null, position: 2 }), 2)
+  assert.equal(next.changed, true)
+  assert.deepEqual([next.visible, next.target, next.position, next.slide], [true, 2, 2, false])
+
+  // garbage input: a null band reads as hidden/idle
+  next = bandNext(null, 1)
+  assert.equal(next.changed, true)
+  assert.deepEqual([next.visible, next.target, next.position, next.slide], [true, 1, 1, false])
+  next = bandNext(null, null)
+  assert.equal(next.changed, false)
 })
 
 test('modal: tooltipPlacement follows the pointer, flips sides and clamps inside the container', async () => {

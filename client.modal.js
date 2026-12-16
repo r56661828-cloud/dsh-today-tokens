@@ -431,6 +431,103 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Whether two weight arrays describe the same hover target (equality
+     * with a small tolerance, missing entries reading as 0). Same-slot
+     * pointer moves must not restart the highlight animation.
+     */
+    function sameWeights(a, b) {
+      const listA = Array.isArray(a) ? a : []
+      const listB = Array.isArray(b) ? b : []
+      if (listA.length !== listB.length) return false
+      for (let index = 0; index < listA.length; index += 1) {
+        if (Math.abs((listA[index] || 0) - (listB[index] || 0)) > 1e-9) return false
+      }
+      return true
+    }
+
+    /** A monotonic millisecond clock, falling back to `Date.now`. */
+    function nowMs() {
+      return typeof performance !== 'undefined' && performance && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now()
+    }
+
+    /**
+     * Whether the user asked for reduced motion; `false` when `matchMedia`
+     * is unavailable (tests, old embeds) so the animation still runs there.
+     */
+    function reducedMotionPref() {
+      try {
+        if (typeof matchMedia !== 'function') return false
+        const query = matchMedia('(prefers-reduced-motion: reduce)')
+        return !!(query && query.matches)
+      } catch {
+        return false
+      }
+    }
+
+    /**
+     * The shadow band's next state for a hover target slot (or null on
+     * leave). Pure: reads the current band snapshot, returns the next one
+     * plus `changed`. The band keeps a `target` slot memory separate from
+     * the fractional `position` it slides through — so a same-slot
+     * pointer move mid-slide never restarts it, and leaving keeps the
+     * last position as the slide origin for the next entry (the ECharts
+     * position memory).
+     * @param band - the current band state (or null).
+     * @param index - the hovered slot index, or null on leave.
+     * @returns `{ changed, visible, target, position, slide, from, to }`.
+     */
+    function bandNext(band, index) {
+      const current = band !== null && typeof band === 'object' ? band : {}
+      const visibleNow = current.visible === true
+      const targetNow = typeof current.target === 'number' && Number.isInteger(current.target) && current.target >= 0
+        ? current.target
+        : null
+      const positionNow = typeof current.position === 'number' && Number.isFinite(current.position)
+        ? current.position
+        : null
+      if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+        // leaving: hide instantly, keep the fractional position as the
+        // slide memory; hiding while hidden changes nothing
+        return {
+          changed: visibleNow || targetNow !== null,
+          visible: false,
+          target: null,
+          position: positionNow,
+          slide: false,
+          from: null,
+          to: null,
+        }
+      }
+      if (!visibleNow || targetNow !== index) {
+        let slide = false
+        let from = null
+        let to = null
+        let position = positionNow
+        if (position === null) {
+          position = index // first entry after open: appear in place
+        } else if (position !== index) {
+          from = position
+          to = index
+          slide = true
+        }
+        return { changed: true, visible: true, target: index, position, slide, from, to }
+      }
+      // same slot: pass everything through untouched, in-flight slide
+      // state included
+      return {
+        changed: false,
+        visible: visibleNow,
+        target: targetNow,
+        position: positionNow,
+        slide: current.slide === true,
+        from: typeof current.from === 'number' && Number.isFinite(current.from) ? current.from : null,
+        to: typeof current.to === 'number' && Number.isFinite(current.to) ? current.to : null,
+      }
+    }
+
+    /**
      * Build the modal component against the shared stores.
      * @param deps - `React`, `store` (data), `openStore` (open state),
      *   `format`, `css`, `t`, `gauge` (the client.gauge.js exports),
@@ -457,6 +554,25 @@ window.__ModuleLoader__.load({
       // the visible dialog top), kept outside React so 60 Hz pointer moves
       // never re-render the whole dialog; cleared on leave and on close.
       const pointerState = { x: null, y: null, width: null, height: null, minTop: null }
+      // The last hovered day's data: the tooltip stays mounted so the CSS
+      // transition can fade it in/out; after the pointer leaves the card
+      // keeps this content and only drops its visible class.
+      let lastHoverDay = null
+      // The hover highlight animation, ECharts-style: the hovered bar's
+      // emphasis weights ease toward their target over `HOVER_FADE_MS`,
+      // while the single shadow band slides between slots over
+      // `HOVER_BAND_MS` (visible immediately on entry, hidden instantly on
+      // leave, position kept as memory for the next slide). Driven by one
+      // requestAnimationFrame outside React so no frame re-renders the
+      // dialog. Lives outside the render (closure, not a ref) so the state
+      // survives re-renders and resets on close.
+      const hoverAnim = {
+        weights: { current: [], from: null, target: null },
+        band: { visible: false, target: null, position: null, from: null, to: null, slide: false },
+        start: 0,
+        raf: null,
+        first: false,
+      }
       const detailsListeners = new Set()
       let detailsExpanded = false
       const detailsEmit = () => {
@@ -569,9 +685,15 @@ window.__ModuleLoader__.load({
             labels: {
               left: (value) => format.formatCompact(value),
               right: (value) => format.formatExact(value),
-              days: chartXLabels(daysRef.current, todayKey, t, format),
+            days: chartXLabels(daysRef.current, todayKey, t, format),
+          },
+            // the highlight rides the animated per-slot weights; the
+            // hover store only drives the tooltip's React content
+            hoverWeights: hoverAnim.weights.current,
+            hoverBand: {
+              visible: hoverAnim.band.visible,
+              position: hoverAnim.band.position === null ? 0 : hoverAnim.band.position,
             },
-            hoverIndex: hoverStore.getSnapshot(),
             colors,
           })
         }
@@ -580,6 +702,103 @@ window.__ModuleLoader__.load({
           if (!open) return
           drawGauge()
           drawChartCanvas()
+        }
+
+        // --- the hover highlight animation (canvas only, no React state) ---
+        const hoverTargets = (index) => chart.hoverWeightTargets(daysRef.current.length, index)
+        const stopHoverAnim = () => {
+          if (hoverAnim.raf !== null && typeof cancelAnimationFrame === 'function') {
+            try {
+              cancelAnimationFrame(hoverAnim.raf)
+            } catch { /* the handle is already gone */ }
+          }
+          hoverAnim.raf = null
+        }
+        const paintHover = () => {
+          if (drawRef.current) drawRef.current()
+        }
+        const finishHoverAnim = () => {
+          stopHoverAnim()
+          if (hoverAnim.weights.target) hoverAnim.weights.current = hoverAnim.weights.target.slice()
+          if (hoverAnim.band.slide && hoverAnim.band.to !== null) hoverAnim.band.position = hoverAnim.band.to
+          hoverAnim.band.slide = false
+          hoverAnim.band.from = null
+          hoverAnim.band.to = null
+          hoverAnim.weights.from = null
+          hoverAnim.raf = null
+          hoverAnim.first = false
+          paintHover()
+        }
+        const stepHoverAnim = () => {
+          hoverAnim.raf = null
+          // the first drawn frame must not swallow a blocked main thread:
+          // cap its elapsed to one frame interval and re-anchor the clock
+          // there, so the fade starts visibly and runs its full length
+          // from the first drawable frame instead of jumping mid-way
+          const now = nowMs()
+          let elapsed = now - hoverAnim.start
+          if (hoverAnim.first) {
+            const capped = chart.capFirstElapsed(elapsed)
+            if (capped !== elapsed) hoverAnim.start = now - capped
+            elapsed = capped
+            hoverAnim.first = false
+          }
+          let busy = false
+          // the hovered bar's emphasis weights (300ms, cubicOut)
+          if (hoverAnim.weights.target && hoverAnim.weights.from) {
+            const progress = Math.min(1, Math.max(0, elapsed / chart.HOVER_FADE_MS))
+            hoverAnim.weights.current = chart.interpolateHoverWeights(hoverAnim.weights.from, hoverAnim.weights.target, chart.easeHover(progress))
+            if (progress < 1) busy = true
+          }
+          // the shadow band slides between slots (200ms, exponentialOut)
+          if (hoverAnim.band.slide && hoverAnim.band.from !== null && hoverAnim.band.to !== null) {
+            const progress = Math.min(1, Math.max(0, elapsed / chart.HOVER_BAND_MS))
+            const eased = chart.easeBand(progress)
+            hoverAnim.band.position = hoverAnim.band.from + (hoverAnim.band.to - hoverAnim.band.from) * eased
+            if (progress >= 1) {
+              hoverAnim.band.position = hoverAnim.band.to
+              hoverAnim.band.slide = false
+              hoverAnim.band.from = null
+              hoverAnim.band.to = null
+            } else {
+              busy = true
+            }
+          }
+          paintHover()
+          if (busy && typeof requestAnimationFrame === 'function') {
+            hoverAnim.raf = requestAnimationFrame(stepHoverAnim) // keep going until both finished
+          } else {
+            finishHoverAnim()
+          }
+        }
+        const startHoverAnim = (targets, index) => {
+          const targetIndex = typeof index === 'number' && Number.isInteger(index) && index >= 0 ? index : null
+          // the band state machine (pure helper): same-slot moves leave it
+          // untouched mid-slide, a new slot slides from the live position,
+          // leaving keeps the position as slide memory
+          const nextBand = bandNext(hoverAnim.band, targetIndex)
+          if (nextBand.changed) {
+            hoverAnim.band.visible = nextBand.visible
+            hoverAnim.band.target = nextBand.target
+            hoverAnim.band.position = nextBand.position
+            hoverAnim.band.slide = nextBand.slide
+            hoverAnim.band.from = nextBand.from
+            hoverAnim.band.to = nextBand.to
+          }
+          const weightsChanged = !sameWeights(hoverAnim.weights.target, targets)
+          if (!weightsChanged && !nextBand.changed) return // same slot: keep animating
+          stopHoverAnim()
+          // mid-flight retargets interpolate from the current weights, so
+          // crossing slots never jumps the highlight
+          hoverAnim.weights.from = hoverAnim.weights.current.slice()
+          hoverAnim.weights.target = targets.slice()
+          hoverAnim.start = nowMs()
+          hoverAnim.first = true
+          if (reducedMotionPref() || typeof requestAnimationFrame !== 'function') {
+            finishHoverAnim()
+            return
+          }
+          hoverAnim.raf = requestAnimationFrame(stepHoverAnim)
         }
 
         // Put the mounted tooltip at the live pointer position with its real
@@ -637,6 +856,19 @@ window.__ModuleLoader__.load({
             hoverStore.reset()
             detailsStore.reset()
             pointerState.x = pointerState.y = pointerState.width = pointerState.height = pointerState.minTop = null
+            lastHoverDay = null
+            // stop any in-flight highlight fade and clear its state
+            stopHoverAnim()
+            hoverAnim.weights.current = []
+            hoverAnim.weights.target = null
+            hoverAnim.weights.from = null
+            hoverAnim.band.visible = false
+            hoverAnim.band.target = null
+            hoverAnim.band.position = null
+            hoverAnim.band.slide = false
+            hoverAnim.band.from = null
+            hoverAnim.band.to = null
+            hoverAnim.first = false
           }
         }, [open])
 
@@ -801,7 +1033,11 @@ window.__ModuleLoader__.load({
             // dialog's top edge relative to this chart container
             pointerState.minTop = tooltipMinTop(target, dialogRef.current)
             const geometry = chart.layoutChart(width, height, daysRef.current)
-            hoverStore.set(chart.hitTestDay(geometry, x))
+            const hitIndex = chart.hitTestDay(geometry, x)
+            hoverStore.set(hitIndex)
+            // the highlight rides its own weight animation; a same-slot
+            // move keeps the target and never restarts the fade
+            startHoverAnim(hoverTargets(hitIndex), hitIndex)
             // the already-mounted card follows the pointer in place; a
             // hover-index change re-renders and positions from the state
             placeTooltip()
@@ -818,45 +1054,51 @@ window.__ModuleLoader__.load({
         // slot follow the pointer imperatively through `placeTooltip`
         // without a re-render.
         const hoverDay = hoverIndex !== null && hoverIndex < days.length ? days[hoverIndex] : null
+        if (hoverDay) lastHoverDay = hoverDay
+        const tooltipDay = hoverDay || lastHoverDay
         const chartChildren = [h('canvas', {
           className: 'dtt-chart-canvas',
           'aria-hidden': 'true',
           ref: chartCanvasRef,
         })]
-        if (hoverDay) {
-          const tooltipRow = (label, value, failure) => h('div', { className: 'dtt-tooltip-row' },
-            h('span', { className: 'dtt-tooltip-label' }, label),
-            h('span', { className: 'dtt-tooltip-value' + (failure ? ' dtt-tooltip-failure' : '') }, value),
-          )
-          const size = measuredTooltipSize(tooltipRef.current)
-          const placement = tooltipPlacement(
-            pointerState.x,
-            pointerState.y,
-            size.width,
-            size.height,
-            pointerState.width,
-            pointerState.height,
-            TOOLTIP_GAP,
-            pointerState.minTop,
-          )
-          chartChildren.push(h('div', {
-            className: 'dtt-tooltip',
-            ref: tooltipRef,
-            style: placement
-              ? { left: `${placement.left}px`, top: `${placement.top}px` }
-              : { left: '0px', top: '0px' },
-          },
+        // The tooltip element stays mounted (empty content while idle) so
+        // the first hover can fade it in and a leave can fade it out: the
+        // visible class toggles opacity/visibility only, while the inline
+        // left/top keeps following the pointer without transition lag.
+        const tooltipRow = (label, value, failure) => h('div', { className: 'dtt-tooltip-row' },
+          h('span', { className: 'dtt-tooltip-label' }, label),
+          h('span', { className: 'dtt-tooltip-value' + (failure ? ' dtt-tooltip-failure' : '') }, value),
+        )
+        const size = measuredTooltipSize(tooltipRef.current)
+        const placement = tooltipPlacement(
+          pointerState.x,
+          pointerState.y,
+          size.width,
+          size.height,
+          pointerState.width,
+          pointerState.height,
+          TOOLTIP_GAP,
+          pointerState.minTop,
+        )
+        chartChildren.push(h('div', {
+          className: hoverDay ? 'dtt-tooltip dtt-tooltip-visible' : 'dtt-tooltip',
+          ref: tooltipRef,
+          style: placement
+            ? { left: `${placement.left}px`, top: `${placement.top}px` }
+            : { left: '0px', top: '0px' },
+        },
+        ...(tooltipDay ? [
           h('div', { className: 'dtt-tooltip-date' },
-            hoverDay.date === todayKey
-              ? t('todayDate', { d: format.formatMonthDay(hoverDay.date) })
-              : format.formatMonthDay(hoverDay.date),
+            tooltipDay.date === todayKey
+              ? t('todayDate', { d: format.formatMonthDay(tooltipDay.date) })
+              : format.formatMonthDay(tooltipDay.date),
           ),
-          tooltipRow(t('colTokens'), format.formatExact(hoverDay.tokens)),
-          tooltipRow(t('colCalls'), format.formatExact(hoverDay.calls)),
-          tooltipRow(t('colSuccess'), format.formatExact(hoverDay.success)),
-          tooltipRow(t('colFailure'), format.formatExact(hoverDay.failure), true),
-          ))
-        }
+          tooltipRow(t('colTokens'), format.formatExact(tooltipDay.tokens)),
+          tooltipRow(t('colCalls'), format.formatExact(tooltipDay.calls)),
+          tooltipRow(t('colSuccess'), format.formatExact(tooltipDay.success)),
+          tooltipRow(t('colFailure'), format.formatExact(tooltipDay.failure), true),
+        ] : []),
+        ))
 
         const chartBlock = h('div', {
           className: 'dtt-chart',
@@ -864,8 +1106,11 @@ window.__ModuleLoader__.load({
           onPointerMove: chartPointer,
           onPointerDown: chartPointer,
           onPointerLeave: () => {
-            pointerState.x = pointerState.y = pointerState.width = pointerState.height = pointerState.minTop = null
+            // keep the pointer coordinates: the card fades out in place —
+            // clearing them here would snap it to (0,0) mid-transition
             hoverStore.set(null)
+            // the highlight fades out to all-zero weights
+            startHoverAnim(hoverTargets(null), null)
           },
         },
         ...chartChildren,
@@ -976,6 +1221,7 @@ window.__ModuleLoader__.load({
       chartXLabels,
       tooltipPlacement,
       tooltipMinTop,
+      bandNext,
       TOOLTIP_GAP,
       GAUGE_SIZE,
       CHART_HEIGHT,

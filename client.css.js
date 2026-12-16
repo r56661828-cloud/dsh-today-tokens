@@ -124,7 +124,16 @@ window.__ModuleLoader__.load({
       // when crowded). Horizontally it is clamped inside this relative
       // container; vertically it may rise above the chart into the
       // dialog's summary/legend area, floored by the visible dialog top.
-      '.dtt-tooltip{position:absolute;z-index:1;',
+      // The card fades in/out: hidden while idle, shown through
+      // `.dtt-tooltip-visible` (toggled by the hover state). Only
+      // opacity/visibility transition — the inline left/top is instant so
+      // following the pointer never lags; visibility delays its hide until
+      // the fade-out finished.
+      '.dtt-tooltip{position:absolute;z-index:1;opacity:0;visibility:hidden;',
+      // ECharts-like timing: a 0.2s cubic-bezier fade; on the way out a
+      // 100ms hideDelay runs first and visibility clears once the fade
+      // finished (300ms total).
+      'transition:opacity 200ms cubic-bezier(0.23,1,0.32,1) 100ms,visibility 0s linear 300ms;',
       'box-sizing:border-box;max-width:calc(100% - 8px);pointer-events:none;white-space:nowrap;',
       'border-radius:var(--dsw-radius-md,8px);padding:8px 10px;display:flex;flex-direction:column;gap:2px;',
       'background:var(--dsw-alias-bg-layer-2,#1b1b1c);color:var(--dsw-alias-label-primary);',
@@ -136,6 +145,8 @@ window.__ModuleLoader__.load({
       'font-variant-numeric:tabular-nums;}',
       '.dtt-tooltip-label{color:var(--dsw-alias-label-tertiary);}',
       '.dtt-tooltip-failure{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-primary));}',
+      '.dtt-tooltip-visible{opacity:1;visibility:visible;',
+      'transition:opacity 200ms cubic-bezier(0.23,1,0.32,1) 0s,visibility 0s linear 0s;}',
       '.dtt-empty-week{width:100%;text-align:center;font-size:13px;line-height:20px;',
       'color:var(--dsw-alias-label-tertiary);padding:24px 0;}',
       // Details table: collapsed by default, horizontal scroll on narrow screens.
@@ -173,7 +184,7 @@ window.__ModuleLoader__.load({
       '@media (max-width:559px){.dtt-today{flex-direction:column;align-items:stretch;}.dtt-chart-canvas{height:160px;}}',
       // Short viewports: scroll the dialog instead of clipping it.
       '@media (max-height:640px){.dtt-dialog{gap:10px;padding:14px;}}',
-      '@media (prefers-reduced-motion:reduce){.dtt-rise{animation:none;}.dtt-spinner{animation:none;}.dtt-chevron{transition:none;}}',
+      '@media (prefers-reduced-motion:reduce){.dtt-rise{animation:none;}.dtt-spinner{animation:none;}.dtt-chevron{transition:none;}.dtt-tooltip{transition:none;}}',
     ].join('')
     return { CSS }
   },
