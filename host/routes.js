@@ -69,6 +69,7 @@ export function makeTodayRoute(ledger) {
       }
       try {
         const totals = ledger.todayTotals()
+        const days = typeof ledger.recent === 'function' ? ledger.recent(7) : []
         writeJson(res, 200, {
           ok: true,
           date: localDateKey(),
@@ -76,6 +77,7 @@ export function makeTodayRoute(ledger) {
           calls: totals.success + totals.failure,
           success: totals.success,
           failure: totals.failure,
+          days,
         }, { 'cache-control': 'no-store' })
       } catch (error) {
         writeJson(res, 500, { ok: false, error: String(error && error.message ? error.message : error) })

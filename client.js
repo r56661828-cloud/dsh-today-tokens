@@ -18,6 +18,7 @@
  *   client.format.js  — pure formatting: numbers, clocks (no React, no DOM).
  *   client.store.js   — the polling data store and the modal open store.
  *   client.gauge.js   — the canvas gauge drawing (pure context calls).
+ *   client.chart.js   — the near-7-days bar/line chart (pure context calls).
  *   client.css.js     — the stylesheet as one template literal.
  *   client.view.js    — the sidebar row button: wide line, collapsed rail.
  *   client.modal.js   — the dashboard dialog on `shell.overlay`.
@@ -48,7 +49,7 @@ window.__ModuleLoader__.load({
       async apply(ctx) {
         const t = ctx.locale.bind(NS)
 
-        const [locale, format, storeModule, cssModule, viewModule, modalModule, gaugeModule] = await Promise.all([
+        const [locale, format, storeModule, cssModule, viewModule, modalModule, gaugeModule, chartModule] = await Promise.all([
           require.async('./client.locale.js'),
           require.async('./client.format.js'),
           require.async('./client.store.js'),
@@ -56,6 +57,7 @@ window.__ModuleLoader__.load({
           require.async('./client.view.js'),
           require.async('./client.modal.js'),
           require.async('./client.gauge.js'),
+          require.async('./client.chart.js'),
         ])
 
         ctx.effect(() => {
@@ -122,6 +124,7 @@ window.__ModuleLoader__.load({
               css: cssModule.CSS,
               t,
               gauge: gaugeModule,
+              chart: chartModule,
             })))
           } catch (error) {
             console.warn('[dsh-today-tokens] overlay slot registration failed', error)

@@ -15,13 +15,16 @@ import { dirname, join } from 'node:path'
 
 import {
   deserializeLedger,
+  MAX_LEDGER_DAYS,
   localDateKey,
   pruneLedger,
   recordUsage,
+  recentDays,
   replaceUsage,
   serializeLedger,
   todayTokens,
   todayTotals,
+  shiftDateKey,
 } from './ledger.js'
 
 const TAG = '[dsh-today-tokens]'
@@ -69,15 +72,17 @@ export class TodayTokensLedger {
   /**
    * Settle the backfill and merge the live events it captured.
    *
-   * On success the recomputed totals overwrite `dateKey`'s bucket — the old
-   * value was a partial accumulation from earlier host runs, never a
-   * different truth. On failure the old bucket stands. Then every queued
+   * On success every bucket of the recomputed window `[fromKey, toKey]` is
+   * overwritten — a day with no events in the snapshot is written as zeros,
+   * clearing whatever biased partial value earlier host runs had left there;
+   * the old value was a partial accumulation, never a different truth. On
+   * failure the old buckets stand. Then every queued
    * live event is recorded unless the log snapshot already contains it
    * (same session, `seq <=` the snapshot's max seq) — tokens, success and
    * failure ride together. Ends with an immediate flush and resolves
    * `whenReady`. Idempotent; always safe.
-   * @param result - `{ ok, tokens, success, failure, maxSeqBySession, dateKey }`
-   *   from the backfill.
+   * @param result - `{ ok, fromKey, toKey, days, maxSeqBySession }`
+   *   from the backfill; `days` maps day keys to `{ tokens, success, failure }`.
    */
   completeBackfill(result = {}) {
     if (this.backfillSettled) return
@@ -85,8 +90,28 @@ export class TodayTokensLedger {
     this.backfilling = false
     const ok = result !== null && typeof result === 'object' && result.ok === true
     if (ok) {
-      const dateKey = typeof result.dateKey === 'string' && result.dateKey !== '' ? result.dateKey : localDateKey()
-      this.ledger = replaceUsage(this.ledger, dateKey, result.tokens, result.success, result.failure)
+      const days = result.days !== null && typeof result.days === 'object' && !Array.isArray(result.days)
+        ? result.days
+        : {}
+      const toKey = isDayKeyText(result.toKey) ? result.toKey : localDateKey()
+      const fromKey = isDayKeyText(result.fromKey) ? result.fromKey : shiftDateKey(toKey, -(MAX_WINDOW_DAYS - 1))
+      let ledger = this.ledger
+      // Overwrite the whole window (bounded, oldest first walk is avoided:
+      // walk from `toKey` backwards while the key stays in the window). The
+      // bound also protects against a nonsense window that never terminates.
+      for (let key = toKey, steps = 0; key !== null && key >= fromKey && steps < MAX_LEDGER_DAYS; steps += 1) {
+        const day = days[key]
+        const valid = day !== null && typeof day === 'object' && !Array.isArray(day)
+        ledger = replaceUsage(
+          ledger,
+          key,
+          valid ? day.tokens : 0,
+          valid ? day.success : 0,
+          valid ? day.failure : 0,
+        )
+        key = shiftDateKey(key, -1)
+      }
+      this.ledger = ledger
     }
     const maxSeqBySession = result !== null && typeof result === 'object'
       && result.maxSeqBySession !== null && typeof result.maxSeqBySession === 'object'
@@ -215,6 +240,16 @@ export class TodayTokensLedger {
     return todayTotals(this.ledger, dateKey)
   }
 
+  /**
+   * The most recent `count` calendar days ending today, oldest first, missing
+   * days zero-filled — the chart's data, straight from the ledger.
+   * @param count - window size (default 7).
+   * @returns `[{ date, tokens, calls, success, failure }, ...]`.
+   */
+  recent(count = 7) {
+    return recentDays(this.ledger, localDateKey(), count)
+  }
+
   /** The in-memory ledger document (a defensive copy). */
   snapshot() {
     return pruneLedger(this.ledger)
@@ -279,6 +314,14 @@ export class TodayTokensLedger {
 function isPositive(value) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
+
+/** Whether a value is a `YYYY-MM-DD` calendar key string. */
+function isDayKeyText(key) {
+  return typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key)
+}
+
+/** How many buckets one settled backfill may overwrite. */
+const MAX_WINDOW_DAYS = 7
 
 /**
  * Clamp a date to a real `Date`; anything unusable becomes now, so a queued

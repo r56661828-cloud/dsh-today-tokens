@@ -17,6 +17,56 @@ window.__ModuleLoader__.load({
     /** Default refresh cadence. */
     const REFRESH_INTERVAL_MS = 15000
 
+    /** Whether a string is a `YYYY-MM-DD` calendar key. */
+    function isDayKeyText(key) {
+      return typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key)
+    }
+
+    /**
+     * Parse the route's `days` array into chart-ready rows: date strings are
+     * validated, amounts must be finite non-negative numbers (anything else
+     * counts as 0), `calls` falls back to `success + failure` when missing,
+     * and the rows are sorted oldest → newest. A non-array body yields `null`
+     * so the modal can degrade to its empty state instead of guessing.
+     * @param raw - the `body.days` value, anything.
+     * @returns the parsed rows or `null`.
+     */
+    function parseDays(raw) {
+      if (!Array.isArray(raw)) return null
+      const rows = []
+      for (const item of raw) {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
+        if (!isDayKeyText(item.date)) continue
+        const number = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0)
+        const success = number(item.success)
+        const failure = number(item.failure)
+        rows.push({
+          date: item.date,
+          tokens: number(item.tokens),
+          calls: number(item.calls) || success + failure,
+          success,
+          failure,
+        })
+      }
+      rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+      return rows
+    }
+
+    /** Whether two parsed `days` rows carry exactly the same values. */
+    function daysEqual(a, b) {
+      if (a === b) return true
+      if (a === null || b === null || !Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+      for (let index = 0; index < a.length; index += 1) {
+        const left = a[index]
+        const right = b[index]
+        if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false
+        for (const field of ['date', 'tokens', 'calls', 'success', 'failure']) {
+          if (left[field] !== right[field]) return false
+        }
+      }
+      return true
+    }
+
     /**
      * @param options - `fetchImpl`, `url`, `intervalMs`, `doc` — all
      *   injectable for tests; defaults fit the web GUI.
@@ -39,6 +89,7 @@ window.__ModuleLoader__.load({
         success: null,
         failure: null,
         date: null,
+        days: null,
         updatedAt: null,
         stale: false,
       }
@@ -58,7 +109,8 @@ window.__ModuleLoader__.load({
         const before = snapshot
         if (next.status === before.status && next.tokens === before.tokens && next.calls === before.calls
           && next.success === before.success && next.failure === before.failure && next.date === before.date
-          && next.updatedAt === before.updatedAt && next.stale === before.stale) return
+          && next.updatedAt === before.updatedAt && next.stale === before.stale
+          && daysEqual(next.days, before.days)) return
         snapshot = next
         for (const listener of [...listeners]) {
           try {
@@ -85,6 +137,7 @@ window.__ModuleLoader__.load({
             success: number(body.success),
             failure: number(body.failure),
             date: typeof body.date === 'string' ? body.date : null,
+            days: parseDays(body.days),
             updatedAt: Date.now(),
             stale: false,
           })

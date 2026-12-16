@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   LEDGER_VERSION,
+  MAX_LEDGER_DAYS,
   localDateKey,
   usageTokens,
   eventTotals,
@@ -15,6 +16,8 @@ import {
   serializeLedger,
   deserializeLedger,
   pruneLedger,
+  recentDays,
+  shiftDateKey,
 } from '../host/ledger.js'
 
 test('usageTokens sums input + output + cacheRead + cacheWrite', () => {
@@ -41,6 +44,71 @@ test('localDateKey renders the local calendar day as YYYY-MM-DD', () => {
   assert.equal(localDateKey(new Date(2026, 11, 15, 1, 30)), '2026-12-15')
   assert.equal(localDateKey(new Date(2026, 0, 5, 23, 59)), '2026-01-05')
   assert.equal(localDateKey(new Date(2026, 11, 15, 0, 0, 0, 0)), '2026-12-15')
+})
+
+test('the ledger keeps a full 7-day window plus headroom (8 days)', () => {
+  assert.equal(MAX_LEDGER_DAYS, 8)
+})
+
+test('shiftDateKey moves whole calendar days across months, years and leap days', () => {
+  assert.equal(shiftDateKey('2026-12-15', 0), '2026-12-15')
+  assert.equal(shiftDateKey('2026-12-15', 1), '2026-12-16')
+  assert.equal(shiftDateKey('2026-12-15', -6), '2026-12-09')
+  assert.equal(shiftDateKey('2026-12-01', -1), '2026-11-30')
+  assert.equal(shiftDateKey('2026-12-31', 1), '2027-01-01')
+  assert.equal(shiftDateKey('2026-01-01', -1), '2025-12-31')
+  assert.equal(shiftDateKey('2024-02-28', 1), '2024-02-29') // leap year
+  assert.equal(shiftDateKey('2024-02-29', 1), '2024-03-01')
+  assert.equal(shiftDateKey('2026-02-28', 1), '2026-03-01') // non-leap year
+  // DST-proof: the arithmetic is UTC calendar math, day boundaries intact
+  assert.equal(shiftDateKey('2026-03-08', 1), '2026-03-09')
+  assert.equal(shiftDateKey('2026-11-01', 1), '2026-11-02')
+})
+
+test('shiftDateKey rejects unusable keys and deltas instead of guessing', () => {
+  for (const bad of [undefined, null, '', '2026-12-1', '2026-2-15', '15-12-2026', '2026-02-30', '2026-13-01', 'not-a-date', 42]) {
+    assert.equal(shiftDateKey(bad, 1), null)
+  }
+  for (const badDelta of [undefined, null, NaN, Infinity, '1', 1.5]) {
+    assert.equal(shiftDateKey('2026-12-15', badDelta), null)
+  }
+})
+
+test('recentDays returns count rows oldest → newest, missing days zero-filled', () => {
+  const ledger = {
+    version: 3,
+    days: {
+      '2026-12-15': { tokens: 100, success: 3, failure: 1 },
+      '2026-12-12': { tokens: 50, success: 2, failure: 0 },
+    },
+  }
+  assert.deepEqual(recentDays(ledger, '2026-12-15', 7), [
+    { date: '2026-12-09', tokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-10', tokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-11', tokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-12', tokens: 50, calls: 2, success: 2, failure: 0 },
+    { date: '2026-12-13', tokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-14', tokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1 },
+  ])
+})
+
+test('recentDays honors the requested count and tolerates garbage input', () => {
+  const ledger = { version: 3, days: { '2026-12-15': { tokens: 7, success: 1, failure: 0 } } }
+  assert.deepEqual(recentDays(ledger, '2026-12-15', 2), [
+    { date: '2026-12-14', tokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-15', tokens: 7, calls: 1, success: 1, failure: 0 },
+  ])
+  assert.equal(recentDays(ledger, '2026-12-15', 0).length, 7) // bad count falls back to 7
+  assert.equal(recentDays(ledger, '2026-12-15', 'x').length, 7)
+  assert.equal(recentDays(null, '2026-12-15').length, 7) // empty ledger, all zeros
+  // an unusable end key still yields count rows, with null dates
+  const broken = recentDays(ledger, 'nope', 3)
+  assert.equal(broken.length, 3)
+  for (const row of broken) {
+    assert.equal(row.date, null)
+    assert.equal(row.tokens, 0)
+  }
 })
 
 test('the ledger is version 3 and days hold {tokens, success, failure}', () => {
@@ -188,6 +256,19 @@ test('pruneLedger keeps only the most recent maxDays calendar days', () => {
   }
   assert.deepEqual(pruneLedger(ledger, 2).days, { '2026-12-15': 5, '2026-12-14': 4 })
   assert.deepEqual(pruneLedger(ledger, 0).days, {})
+})
+
+test('recording prunes the ledger to the 8 most recent days by default', () => {
+  let ledger = emptyLedger()
+  const now = new Date()
+  for (let index = 0; index < 10; index += 1) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - index)
+    ledger = recordUsage(ledger, localDateKey(day), index + 1, 1, 0)
+  }
+  const keys = Object.keys(ledger.days).sort()
+  assert.equal(keys.length, 8)
+  assert.equal(keys[0], localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7)))
+  assert.equal(keys[7], localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate())))
 })
 
 test('deserializeLedger repairs corrupted text instead of throwing', () => {

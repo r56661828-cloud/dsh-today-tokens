@@ -99,15 +99,32 @@ test('flush leaves no temporary files behind', async (t) => {
   assert.equal(JSON.parse(readFileSync(join(subdir, 'ledger.json'), 'utf8')).days[localDateKey()].tokens, 7)
 })
 
-test('record prunes the ledger to the two most recent days', async (t) => {
+test('record prunes the ledger to the 8 most recent days', async (t) => {
   const dir = tempHome(t)
   const ledger = new TodayTokensLedger(join(dir, 'ledger.json'))
   ledger.load()
   ledger.record(1, 0, 0, new Date(2026, 11, 10))
   ledger.record(2, 0, 0, new Date(2026, 11, 11))
   ledger.record(3, 0, 0, new Date(2026, 11, 12))
-  assert.deepEqual(Object.keys(ledger.snapshot().days).sort(), ['2026-12-11', '2026-12-12'])
+  assert.deepEqual(Object.keys(ledger.snapshot().days).sort(), ['2026-12-10', '2026-12-11', '2026-12-12'])
   assert.equal(ledger.today('2026-12-12'), 3)
+})
+
+test('recent returns the 7-day window ending today, oldest first, zero-filled', (t) => {
+  const dir = tempHome(t)
+  const ledger = new TodayTokensLedger(join(dir, 'ledger.json'))
+  ledger.load()
+  const now = new Date()
+  const dayAt = (delta) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + delta, 12)
+  ledger.record(100, 3, 1, dayAt(-6))
+  ledger.record(50, 2, 0, dayAt(0))
+  const recent = ledger.recent(7)
+  assert.equal(recent.length, 7)
+  assert.deepEqual(recent[0], { date: localDateKey(dayAt(-6)), tokens: 100, calls: 4, success: 3, failure: 1 })
+  for (let index = 1; index < 6; index += 1) {
+    assert.deepEqual(recent[index], { date: localDateKey(dayAt(index - 6)), tokens: 0, calls: 0, success: 0, failure: 0 })
+  }
+  assert.deepEqual(recent[6], { date: localDateKey(dayAt(0)), tokens: 50, calls: 2, success: 2, failure: 0 })
 })
 
 test('record ignores zero and negative token counts without scheduling a flush', async (t) => {

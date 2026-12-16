@@ -14,11 +14,20 @@ function makeLoaderHarness() {
   const mods = new Map()
   const effects = []
   const react = {
-    createElement: (tag, props, ...children) => ({ tag, props, children }),
+    createElement: (tag, props, ...children) => {
+      // freeze like React dev does: real elements and their props/children
+      // are frozen, so any plugin-side mutation of an `h()` result throws
+      // (strict mode) instead of silently corrupting the render tree
+      const element = { tag, props, children }
+      Object.freeze(children)
+      if (props !== null && typeof props === 'object') Object.freeze(props)
+      Object.freeze(element)
+      return element
+    },
     useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
     useRef: (value) => ({ current: value }),
     // record the dependency arrays too: the review fixes pin the lifecycle
-    // effect to [open] and the redraw effect to [open, rate]
+    // effect to [open] and the redraw effect to [open, snapshot]
     useEffect: (fn, deps) => { effects.push({ fn, deps }) },
   }
   const requireFn = (name) => {
@@ -53,7 +62,7 @@ const harness = makeLoaderHarness()
 globalThis.window = { __ModuleLoader__: harness.loader }
 try {
   await import(clientFile('client.js'))
-  for (const name of ['client.locale.js', 'client.format.js', 'client.store.js', 'client.css.js', 'client.view.js', 'client.modal.js', 'client.gauge.js']) {
+  for (const name of ['client.locale.js', 'client.format.js', 'client.store.js', 'client.css.js', 'client.view.js', 'client.modal.js', 'client.gauge.js', 'client.chart.js']) {
     await import(clientFile(name))
   }
   // The entry surface and warmed chunk exports are shared by every test;
@@ -76,7 +85,7 @@ test('client entry and chunks register through window.__ModuleLoader__', async (
   assert.equal(entry.chunk, undefined)
   assert.equal(typeof entry.factory, 'function')
 
-  for (const name of ['client.locale.js', 'client.format.js', 'client.store.js', 'client.css.js', 'client.view.js', 'client.modal.js', 'client.gauge.js']) {
+  for (const name of ['client.locale.js', 'client.format.js', 'client.store.js', 'client.css.js', 'client.view.js', 'client.modal.js', 'client.gauge.js', 'client.chart.js']) {
     const spec = harness.mods.get(name)
     assert.ok(spec, `chunk ${name} registered`)
     assert.equal(spec.chunk, name)
@@ -133,7 +142,21 @@ function fakeCtx() {
             scope: { zh: 'scope-text', en: 'scope-text' },
             updatedAt: { zh: '更新于 {time}', en: 'Updated {time}' },
             stale: { zh: '数据可能不是最新', en: 'Data may be out of date' },
-            noData: { zh: '暂无数据', en: 'No data yet' },
+            loading: { zh: '正在玩命计算中...', en: 'Crunching the numbers...' },
+            weekTitle: { zh: '近 7 日', en: 'Last 7 days' },
+            weekTotal: { zh: '合计 {v} tokens · {c} 次请求', en: 'Total {v} tokens · {c} requests' },
+            weekTotalTitle: { zh: '近 7 日合计 {e} tokens · {c} 次请求', en: '7-day total {e} tokens · {c} requests' },
+            detailsShow: { zh: '查看明细', en: 'View details' },
+            detailsHide: { zh: '收起明细', en: 'Hide details' },
+            legendTokens: { zh: 'Tokens（柱）', en: 'Tokens (bars)' },
+            legendCalls: { zh: '请求数（线）', en: 'Requests (line)' },
+            weekEmpty: { zh: '近 7 日暂无数据', en: 'No data in the last 7 days' },
+            colDate: { zh: '日期', en: 'Date' },
+            colTokens: { zh: 'Tokens', en: 'Tokens' },
+            colCalls: { zh: '请求', en: 'Requests' },
+            colSuccess: { zh: '成功', en: 'Succeeded' },
+            colFailure: { zh: '失败', en: 'Failed' },
+            todayDate: { zh: '今天 {d}', en: 'Today {d}' },
           }
           const tpl = templates[key]
           return tpl ? tpl.zh.replace(/\{(\w+)\}/g, (_, name) => String(vars ? vars[name] : '')) : key
@@ -235,6 +258,16 @@ test('format: wide compact, rail M format, exact grouping, clock', async () => {
   assert.equal(formatClock(new Date(2026, 11, 15, 23, 59, 59).getTime()), '23:59:59')
 })
 
+test('format: formatMonthDay splits the key textually and degrades safely', async () => {
+  const { formatMonthDay } = harness.mods.get('client.format.js').exports
+  assert.equal(formatMonthDay('2026-12-15'), '12-15')
+  assert.equal(formatMonthDay('2026-01-05'), '01-05')
+  assert.equal(formatMonthDay('2024-02-29'), '02-29')
+  for (const bad of [undefined, null, '', '2026-12-1', '15-12-2026', '2026-13-01', '2026-02-30', 'not-a-date', 42, {}]) {
+    assert.equal(formatMonthDay(bad), '—')
+  }
+})
+
 test('css: the row matches the sidebar panel rows and the rail stays centered', async () => {
   const { CSS } = harness.mods.get('client.css.js').exports
   // wide row: the geometry of the sidebar's own `.panelRow` menu items
@@ -280,18 +313,45 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-overlay\{[^}]*pointer-events:auto;/)
   assert.match(CSS, /\.dtt-overlay\{[^}]*background:var\(--dsw-alias-bg-mask-1,/)
   assert.match(CSS, /\.dtt-overlay\{[^}]*backdrop-filter:var\(--dsw-mask-blur,/)
-  assert.match(CSS, /\.dtt-dialog\{[^}]*width:min\(440px,calc\(100vw - 24px\)\)/)
+  assert.match(CSS, /\.dtt-dialog\{[^}]*width:min\(600px,calc\(100vw - 24px\)\)/)
   assert.match(CSS, /\.dtt-dialog\{[^}]*max-height:calc\(100vh - 48px\)/)
   assert.match(CSS, /\.dtt-dialog\{[^}]*overflow:auto/)
   assert.match(CSS, /\.dtt-dialog\{[^}]*background:var\(--dsw-alias-bg-layer-2,/)
   assert.match(CSS, /\.dtt-dialog\{[^}]*box-shadow:var\(--dsw-elevation-prominent,/)
   assert.match(CSS, /border-inline-start:1px solid var\(--dsw-alias-border-l2,/)
   assert.match(CSS, /color:var\(--dsw-alias-state-warn-primary,var\(--dsw-alias-label-secondary\)\)/)
-  assert.match(CSS, /\.dtt-gauge-canvas\{[^}]*width:132px;height:132px/)
+  assert.match(CSS, /\.dtt-gauge-canvas\{[^}]*width:120px;height:120px/)
+  // the hero number shrank to make room for the 7-day section
+  assert.match(CSS, /\.dtt-hero-num\{[^}]*font-size:44px/)
   assert.match(CSS, /\.dtt-section-label\{[^}]*color:var\(--dsw-alias-label-secondary\)/)
   assert.match(CSS, /\.dtt-calls-section\{[^}]*flex-direction:column/)
   assert.match(CSS, /\.dtt-close-icon\{width:16px;height:16px;flex:none;display:block;/)
-  assert.match(CSS, /@media \(max-width:767px\)\{[^@]*\.dtt-modal-main\{[^}]*flex-direction:column/)
+  // narrow screens: today area stacks, the chart shrinks, details scroll
+  assert.match(CSS, /@media \(max-width:559px\)\{[^@]*\.dtt-today\{[^}]*flex-direction:column/)
+  // the 160px override lives ONLY inside the media block: a broken block
+  // close would leave a stray global rule (desktop charts at 160px) and an
+  // orphan `}` — pin the whole one-line block instead
+  assert.match(CSS, /@media \(max-width:559px\)\{\.dtt-today\{flex-direction:column;align-items:stretch;\}\.dtt-chart-canvas\{height:160px;\}\}/)
+  assert.equal((CSS.match(/height:160px/g) || []).length, 1)
+  // the stylesheet stays brace-balanced (no orphan closing rule anywhere)
+  assert.equal(CSS.split('{').length, CSS.split('}').length)
+  assert.match(CSS, /\.dtt-details-scroll\{[^}]*overflow-x:auto/)
+  // loading placeholder: centered spinner block + reduced-motion shutdown
+  assert.match(CSS, /\.dtt-loading\{[^}]*align-items:center/)
+  assert.match(CSS, /\.dtt-spinner\{[^}]*animation:dtt-spin/)
+  // DSH sets a global superellipse corner-shape; the round spinner must opt out
+  // explicitly or border-radius:50% renders as a squircle.
+  assert.match(CSS, /\.dtt-spinner\{[^}]*corner-shape:round/)
+  assert.match(CSS, /\.dtt-tooltip\{[^}]*pointer-events:none/)
+  assert.match(CSS, /\.dtt-tooltip\{[^}]*position:absolute/)
+  assert.match(CSS, /\.dtt-tooltip\{[^}]*top:6px;/)
+  assert.match(CSS, /\.dtt-table\{[^}]*min-width:380px/)
+  assert.match(CSS, /\.dtt-chart-canvas\{[^}]*width:100%;height:180px/)
+  assert.match(CSS, /\.dtt-legend-swatch\{[^}]*background:var\(--dsw-alias-state-business-primary/)
+  assert.match(CSS, /\.dtt-legend-line\{[^}]*border-top:2px solid var\(--dsw-alias-label-primary/)
+  assert.match(CSS, /\.dtt-details-closed\{display:none;\}/)
+  assert.match(CSS, /\.dtt-table td\{[^}]*font-variant-numeric:tabular-nums/)
+  assert.match(CSS, /@media \(prefers-reduced-motion:reduce\)\{[^@]*\.dtt-spinner\{[^}]*animation:none/)
   // entrance animation only moves opacity/transform, and reduced motion kills it
   assert.match(CSS, /@keyframes dtt-rise-in\{[^@]*opacity/)
   assert.match(CSS, /@media \(prefers-reduced-motion:reduce\)\{[^@]*\.dtt-rise\{[^}]*animation:none/)
@@ -311,6 +371,7 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
     success: null,
     failure: null,
     date: null,
+    days: null,
     updatedAt: null,
     stale: false,
   })
@@ -339,6 +400,7 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
     success: 2,
     failure: 1,
     date: '2026-12-15',
+    days: null,
     updatedAt: first.updatedAt,
     stale: false,
   })
@@ -354,6 +416,7 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
     success: 4,
     failure: 1,
     date: '2026-12-15',
+    days: null,
     updatedAt: store.getSnapshot().updatedAt,
     stale: false,
   })
@@ -368,6 +431,7 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
     success: 4,
     failure: 1,
     date: '2026-12-15',
+    days: null,
     updatedAt: store.getSnapshot().updatedAt,
     stale: true,
   })
@@ -386,6 +450,7 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
     success: 6,
     failure: 0,
     date: '2026-12-15',
+    days: null,
     updatedAt: recovered.updatedAt,
     stale: false,
   })
@@ -398,9 +463,92 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
     success: 0,
     failure: 0,
     date: '2026-12-15',
+    days: null,
     updatedAt: store.getSnapshot().updatedAt,
     stale: false,
   })
+})
+
+test('store: the days window is parsed oldest → newest and degrades on bad shapes', async () => {
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+
+  const fetchImpl = fakeFetch([
+    // dates arrive unsorted; dirty rows drop or zero-fill
+    { body: {
+      ok: true,
+      date: '2026-12-15',
+      tokens: 100,
+      calls: 3,
+      success: 2,
+      failure: 1,
+      days: [
+        { date: '2026-12-15', tokens: 100, success: 2, failure: 1 },
+        { date: '2026-12-09', tokens: -5, calls: NaN, success: NaN, failure: NaN }, // bad amounts → 0
+        { date: '2026-12-14', tokens: 40, calls: 2, success: 2, failure: 0 },
+        { date: 'not-a-date', tokens: 99 }, // dropped
+        'garbage', // dropped
+        { date: '2026-12-13' }, // calls missing → success+failure = 0
+      ],
+    } },
+  ])
+  const store = createTodayTokensStore({ fetchImpl })
+  await store.refresh()
+  const snapshot = store.getSnapshot()
+  assert.deepEqual(snapshot.days, [
+    { date: '2026-12-09', tokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-13', tokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-14', tokens: 40, calls: 2, success: 2, failure: 0 },
+    { date: '2026-12-15', tokens: 100, calls: 3, success: 2, failure: 1 },
+  ])
+
+  // non-array shapes degrade to null; missing days stay null
+  const nullStore = createTodayTokensStore({ fetchImpl: fakeFetch([{ body: { ok: true, tokens: 1, days: 'no' } }]) })
+  await nullStore.refresh()
+  assert.equal(nullStore.getSnapshot().days, null)
+})
+
+test('store: unchanged days do not emit, changed days do; failures keep ready days stale', async (t) => {
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+  const days = [
+    { date: '2026-12-14', tokens: 10, calls: 1, success: 1, failure: 0 },
+    { date: '2026-12-15', tokens: 20, calls: 2, success: 2, failure: 0 },
+  ]
+  const sameTopLevel = { ok: true, date: '2026-12-15', tokens: 20, calls: 2, success: 2, failure: 0 }
+  // pin Date.now: two identical bodies must then be snapshot-identical
+  t.mock.timers.enable({ apis: ['Date'] })
+  const fetchImpl = fakeFetch([
+    { body: { ...sameTopLevel, days } },
+    { body: { ...sameTopLevel, days } }, // identical: no subscriber notification
+    { body: { ...sameTopLevel, days: days.map((d) => ({ ...d, tokens: d.tokens + 5 })) } }, // days changed, top level identical: must emit
+    new Error('network down'),
+    { body: { ...sameTopLevel, days } }, // recovers: stale clears
+  ])
+  const store = createTodayTokensStore({ fetchImpl })
+  const seen = []
+  store.subscribe(() => seen.push(store.getSnapshot()))
+  await store.refresh()
+  assert.equal(seen.length, 1)
+
+  await store.refresh() // identical body (pinned clock): the deep days compare keeps it quiet
+  assert.equal(seen.length, 1)
+  assert.deepEqual(seen[0].days, days)
+
+  await store.refresh() // only the days changed: the comparison includes them and emits
+  assert.equal(seen.length, 2)
+  assert.deepEqual(seen[1].days, days.map((d) => ({ ...d, tokens: d.tokens + 5 })))
+  assert.equal(seen[1].tokens, 20)
+
+  await store.refresh() // failure: keep the last good value, mark stale, keep days
+  assert.deepEqual(
+    { tokens: store.getSnapshot().tokens, stale: store.getSnapshot().stale, days: store.getSnapshot().days },
+    { tokens: 20, stale: true, days: store.getSnapshot().days },
+  )
+  assert.equal(seen.length, 3)
+
+  await store.refresh()
+  assert.equal(store.getSnapshot().stale, false)
+  assert.equal(seen.length, 4)
+  t.mock.timers.reset()
 })
 
 function makeOpenStore() {
@@ -440,13 +588,28 @@ function modalT() {
       totalCalls: '总调用',
       successLabel: '成功',
       failureLabel: '失败',
-      scope: '统计主对话、标题生成、压缩摘要与重试',
+      scope: '口径：主对话与 LLM 压缩摘要计 tokens；标题生成计为 1 次成功请求，但不计 tokens、无失败记录；重试尝试计为失败，重试事件不重复计。',
       sectionTokens: '消耗 tokens 数',
       sectionCalls: '调用次数',
       updatedAt: '更新于 {time}',
       stale: '数据可能不是最新',
-      noData: '暂无数据',
       tokensUnit: 'tokens',
+      loading: '正在玩命计算中...',
+      weekTitle: '近 7 日',
+      weekTotal: '合计 {v} tokens · {c} 次请求',
+      weekTotalTitle: '近 7 日合计 {e} tokens · {c} 次请求',
+      detailsShow: '查看明细',
+      detailsHide: '收起明细',
+      legendTokens: 'Tokens（柱）',
+      legendCalls: '请求数（线）',
+      weekEmpty: '近 7 日暂无数据',
+      colDate: '日期',
+      colTokens: 'Tokens',
+      colCalls: '请求',
+      colSuccess: '成功',
+      colFailure: '失败',
+      todayDate: '今天 {d}',
+      todayMark: '今天',
     }
     return (templates[key] || key).replace(/\{(\w+)\}/g, (_, name) => String(vars ? vars[name] : ''))
   }
@@ -461,6 +624,7 @@ function modalDeps(store, openStore) {
     css: '.dtt-dialog{}',
     t: modalT(),
     gauge: harness.mods.get('client.gauge.js').exports,
+    chart: harness.mods.get('client.chart.js').exports,
   }
 }
 
@@ -470,6 +634,19 @@ function findTag(node, tag, found = []) {
   for (const child of node.children || []) findTag(child, tag, found)
   return found
 }
+
+/** One full 7-day window fixture: 2026-12-09 .. 2026-12-15, oldest first. */
+const WEEK_DAYS = [
+  ['2026-12-09', 0, 0, 0, 0],
+  ['2026-12-10', 12000, 2, 2, 0],
+  ['2026-12-11', 30000, 4, 3, 1],
+  ['2026-12-12', 0, 0, 0, 0],
+  ['2026-12-13', 54000, 6, 6, 0],
+  ['2026-12-14', 45000, 5, 4, 1],
+  ['2026-12-15', 96000, 10, 9, 1],
+].map(([date, tokens, calls, success, failure]) => ({ date, tokens, calls, success, failure }))
+
+const WEEK_ZERO_DAYS = WEEK_DAYS.map((day) => ({ ...day, tokens: 0, calls: 0, success: 0, failure: 0 }))
 
 test('view: the row is a real button toggling the modal, rail stays token-only', async () => {
   const format = harness.mods.get('client.format.js').exports
@@ -521,9 +698,11 @@ function createTodayTokensStoreFresh() {
   return createTodayTokensStore({ fetchImpl: fakeFetch([{ body: { ok: true, tokens: 1 } }]) })
 }
 
-test('modal: closed renders nothing; open renders dialog, metrics, gauge, scope and clock', async () => {
+test('modal: closed renders nothing; open renders the full dashboard (today + 7 days + details)', async () => {
   const { createModalComponent } = harness.mods.get('client.modal.js').exports
-  const store = readyStore({ body: { ok: true, date: '2026-12-15', tokens: 120000000, calls: 40, success: 38, failure: 2 } })
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 120000000, calls: 40, success: 38, failure: 2, days: WEEK_DAYS },
+  })
   await store.refresh()
   const openStore = makeOpenStore()
   const Modal = createModalComponent(modalDeps(store, openStore))
@@ -537,16 +716,22 @@ test('modal: closed renders nothing; open renders dialog, metrics, gauge, scope 
   assert.match(tree.props.className, /dtt-overlay/)
 
   // effect discipline: the lifecycle effect rides [open] only, the redraw
-  // effect rides [open, rate] — polling re-renders must not re-run them
+  // effect rides [open, snapshot, hoverIndex, expanded] — every snapshot
+  // refresh repaints the canvases even when the success rate is unchanged
   const withDeps = harness.effects.filter((entry) => entry.deps !== undefined)
-  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [1, 2])
+  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [1, 4])
   assert.equal(withDeps[0].deps[0], true) // open
-  assert.deepEqual(withDeps[1].deps, [true, 0.95]) // open + rate
+  assert.equal(withDeps[1].deps[0], true) // open
+  assert.equal(withDeps[1].deps[1], store.getSnapshot()) // the snapshot itself
+  assert.equal(withDeps[1].deps[2], null) // hover index
+  assert.equal(withDeps[1].deps[3], false) // details expanded
   const withoutDeps = harness.effects.filter((entry) => entry.deps === undefined)
   assert.equal(withoutDeps.length, 1) // only the drawRef sync effect runs every render
 
   const dialog = tree.children[0]
   assert.equal(dialog.tag, 'div')
+  // the ready branch's overlay must carry the real dialog element too
+  assert.match(dialog.props.className, /dtt-dialog/)
   assert.equal(dialog.props.role, 'dialog')
   assert.equal(dialog.props['aria-modal'], 'true')
   assert.equal(dialog.props.tabIndex, -1)
@@ -580,28 +765,101 @@ test('modal: closed renders nothing; open renders dialog, metrics, gauge, scope 
   assert.equal(closeIcon.props['data-icon'], 'dsw-icon-close-outline-regular')
   assert.deepEqual(closeIcon.children.map((child) => child.props.d), ['M2.5 2.5L13.5 13.5', 'M13.5 2.5L2.5 13.5'])
 
-  // layout: the main area is the hero + gauge two-column row only; the
-  // call counters live below it, wrapped by their own section label —
-  // never inside the main area
-  const main = dialog.children[1]
-  assert.equal(main.props.className, 'dtt-modal-main')
-  assert.deepEqual(main.children.map((child) => child.props.className), [
-    'dtt-hero dtt-rise dtt-d1',
+  // layout: header, today's area (numbers column + gauge), divider, 7-day
+  // section, details, footer
+  const today = dialog.children[1]
+  assert.equal(today.props.className, 'dtt-today')
+  assert.deepEqual(today.children.map((child) => child.props.className), [
+    'dtt-today-main',
     'dtt-gauge dtt-rise dtt-d2',
   ])
-  // the hero leads with its own section label
-  assert.equal(main.children[0].children[0].props.className, 'dtt-section-label')
-  assert.equal(main.children[0].children[0].children[0], '消耗 tokens 数')
+  // the numbers column stacks the hero (with its own section label) and the
+  // three counters; the gauge is NOT inside it
+  const todayMain = today.children[0]
+  assert.equal(todayMain.children[0].children[0].props.className, 'dtt-section-label')
+  assert.equal(todayMain.children[0].children[0].children[0], '消耗 tokens 数')
 
-  const callsSection = dialog.children[2]
+  const callsSection = todayMain.children[1]
   assert.match(callsSection.props.className, /dtt-calls-section/)
   assert.equal(callsSection.children[0].props.className, 'dtt-section-label')
   assert.equal(callsSection.children[0].children[0], '调用次数')
   const metricsRow = callsSection.children[1]
   assert.match(metricsRow.props.className, /dtt-metrics/)
-  assert.equal(main.children.includes(metricsRow), false)
+  assert.equal(today.children.includes(metricsRow), false)
   assert.equal(metricsRow.children.length, 3) // total / success / failure
-  assert.match(dialog.children[3].props.className, /dtt-modal-foot/)
+  assert.equal(dialog.children[2].tag, 'hr')
+  assert.equal(dialog.children[2].props.className, 'dtt-divider')
+
+  // the near-7-days section: title + total row + details button + legend
+  const week = dialog.children[3]
+  assert.equal(week.tag, 'section')
+  assert.match(week.props.className, /dtt-week/)
+  const weekHead = week.children[0]
+  assert.match(weekHead.props.className, /dtt-week-head/)
+  const weekHeading = weekHead.children[0]
+  assert.equal(weekHeading.children[0].children[0], '近 7 日')
+  const weekTotal = weekHeading.children[1]
+  assert.match(weekTotal.props.className, /dtt-week-total/)
+  assert.equal(weekTotal.children[0], '合计 237k tokens · 27 次请求')
+  assert.equal(weekTotal.props.title, '近 7 日合计 237,000 tokens · 27 次请求')
+  assert.equal(weekTotal.props['aria-label'], '近 7 日合计 237,000 tokens · 27 次请求')
+  const detailsBtn = weekHead.children[1]
+  assert.equal(detailsBtn.tag, 'button')
+  assert.equal(detailsBtn.props['aria-expanded'], false)
+  assert.equal(detailsBtn.props['aria-controls'], 'dtt-details-table')
+  assert.equal(detailsBtn.children[0].children[0], '查看明细')
+
+  // legend: swatch = Tokens (bars), line = requests (line)
+  const legend = week.children[1]
+  assert.match(legend.props.className, /dtt-legend/)
+  assert.equal(legend.children.length, 2)
+  assert.match(legend.children[0].props.className, /dtt-legend-item/)
+  assert.equal(legend.children[0].children[0].props.className, 'dtt-legend-swatch')
+  assert.equal(legend.children[0].children[1], 'Tokens（柱）')
+  assert.equal(legend.children[1].children[0].props.className, 'dtt-legend-line')
+  assert.equal(legend.children[1].children[1], '请求数（线）')
+
+  // the chart container rides a canvas and no tooltip while nothing hovers
+  const chartBlock = week.children[2]
+  assert.match(chartBlock.props.className, /dtt-chart/)
+  assert.equal(typeof chartBlock.props.onPointerMove, 'function')
+  assert.equal(typeof chartBlock.props.onPointerDown, 'function')
+  assert.equal(typeof chartBlock.props.onPointerLeave, 'function')
+  assert.equal(findTag(chartBlock, 'canvas').length, 1)
+  assert.equal(findTag(chartBlock, 'canvas')[0].props.className, 'dtt-chart-canvas')
+  assert.equal(findTag(chartBlock, 'canvas')[0].props['aria-hidden'], 'true')
+  assert.equal(chartBlock.children.length, 1) // canvas only, no tooltip yet
+
+  // details: collapsed by default (wrapper exists, table does not)
+  const details = dialog.children[4]
+  assert.equal(details.props.id, 'dtt-details-table')
+  assert.match(details.props.className, /dtt-details-closed/)
+  assert.equal(findTag(details, 'table').length, 0)
+
+  // expanding renders the table: 7 rows, newest (today) first, exact values
+  detailsBtn.props.onClick()
+  const expandedTree = Modal()
+  const expandedDetails = findTag(expandedTree, 'div').find((node) => node.props.id === 'dtt-details-table')
+  assert.match(expandedDetails.props.className, /dtt-details/)
+  assert.equal(expandedDetails.props.className.includes('dtt-details-closed'), false)
+  const table = findTag(expandedDetails, 'table')[0]
+  const bodyRows = findTag(table, 'tbody')[0].children
+  assert.equal(bodyRows.length, 7)
+  assert.equal(bodyRows[0].children[0].children[0], '今天 12-15')
+  assert.deepEqual(bodyRows[0].children.slice(1).map((cell) => cell.children[0]), ['96,000', '10', '9', '1'])
+  assert.equal(bodyRows[6].children[0].children[0], '12-09')
+  assert.deepEqual(bodyRows[6].children.slice(1).map((cell) => cell.children[0]), ['0', '0', '0', '0'])
+  // the expand button flips its label and state
+  const expandedWeek = expandedTree.children[0].children[3]
+  const expandedBtn = expandedWeek.children[0].children[1]
+  assert.equal(expandedBtn.props['aria-expanded'], true)
+  assert.equal(expandedBtn.children[0].children[0], '收起明细')
+  // collapsing hides the table again
+  expandedBtn.props.onClick()
+  const collapsedTree = Modal()
+  const collapsedDetails = findTag(collapsedTree, 'div').find((node) => node.props.id === 'dtt-details-table')
+  assert.match(collapsedDetails.props.className, /dtt-details-closed/)
+  assert.equal(findTag(collapsedDetails, 'table').length, 0)
 
   const text = []
   const walk = (node) => {
@@ -620,12 +878,13 @@ test('modal: closed renders nothing; open renders dialog, metrics, gauge, scope 
   assert.match(joined, /×\s*2|×2|2/) // failure metric with the × marker
   assert.match(joined, /成功率/)
   assert.match(joined, /95%|95.0%|95/) // success rate text
-  assert.match(joined, /统计主对话、标题生成、压缩摘要与重试/)
+  assert.match(joined, /标题生成计为 1 次成功请求，但不计 tokens、无失败记录/)
   assert.match(joined, /更新于 \d{2}:\d{2}:\d{2}/)
 
-  const canvas = findTag(tree, 'canvas')
-  assert.equal(canvas.length, 1)
-  assert.equal(canvas[0].props['aria-hidden'], 'true')
+  const canvases = findTag(tree, 'canvas')
+  assert.equal(canvases.length, 2) // gauge + chart
+  assert.equal(canvases.every((node) => node.props['aria-hidden'] === 'true'), true)
+  assert.deepEqual(canvases.map((node) => node.props.className), ['dtt-gauge-canvas', 'dtt-chart-canvas'])
   // the success-rate percentage is DOM text: readable, not hidden
   const centers = findTag(tree, 'div').filter((node) => node.props.className === 'dtt-gauge-center')
   assert.equal(centers.length, 1)
@@ -640,11 +899,162 @@ test('modal: closed renders nothing; open renders dialog, metrics, gauge, scope 
   assert.equal(openStore.getSnapshot(), false)
 })
 
-test('modal: stale and empty states, Esc closes only the topmost dialog', async () => {
+test('modal: loading shows only the header plus the spinner placeholder with the exact text', async () => {
   const { createModalComponent } = harness.mods.get('client.modal.js').exports
-  const store = createTodayTokensStoreFresh()
+  const store = createTodayTokensStoreFresh() // never refreshed: still loading
   const openStore = makeOpenStore()
   const Modal = createModalComponent(modalDeps(store, openStore))
+  openStore.toggle()
+  const tree = Modal()
+  // the loading branch's overlay must carry the real dialog element
+  const dialog = tree.children[0]
+  assert.match(dialog.props.className, /dtt-dialog/)
+  assert.equal(dialog.props.role, 'dialog')
+
+  const loading = dialog.children[1]
+  assert.match(loading.props.className, /dtt-loading/)
+  assert.equal(loading.props.role, 'status')
+  assert.equal(loading.props['aria-live'], 'polite')
+  // the exact required copy, three ASCII full stops
+  assert.equal(loading.children[1].children[0], '正在玩命计算中...')
+  assert.match(loading.children[0].props.className, /dtt-spinner/)
+
+  // nothing else renders while loading: no today numbers, no 7-day block,
+  // no canvas, no details, no footer
+  assert.equal(dialog.children.length, 2)
+  assert.equal(findTag(tree, 'canvas').length, 0)
+  const text = []
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return
+    if (typeof node.children[0] === 'string' && typeof node.tag === 'string') text.push(node.children.join(''))
+    for (const child of node.children || []) walk(child)
+  }
+  walk(tree)
+  const joined = text.join('|')
+  assert.equal(joined.includes('近 7 日'), false)
+  assert.equal(joined.includes('查看明细'), false)
+  assert.equal(joined.includes('成功率'), false)
+  assert.equal(joined.includes('120M'), false)
+
+  // old host compatibility: the route answered today's numbers but without
+  // the `days` array — that snapshot is NOT loaded; the loading placeholder
+  // stands instead of branding the whole window as zero
+  const noDaysStore = readyStore({ body: { ok: true, date: '2026-12-15', tokens: 120000000, calls: 40, success: 38, failure: 2 } })
+  await noDaysStore.refresh()
+  assert.equal(noDaysStore.getSnapshot().status, 'ready')
+  assert.equal(noDaysStore.getSnapshot().days, null)
+  const noDaysModal = createModalComponent(modalDeps(noDaysStore, openStore))
+  const noDaysTree = noDaysModal()
+  const noDaysDialog = noDaysTree.children[0]
+  assert.match(noDaysDialog.props.className, /dtt-dialog/)
+  assert.match(noDaysDialog.children[1].props.className, /dtt-loading/)
+  assert.equal(noDaysDialog.children[1].props.role, 'status')
+  assert.equal(noDaysDialog.children[1].children[1].children[0], '正在玩命计算中...')
+  assert.equal(noDaysDialog.children.length, 2) // header + loading body only
+  assert.equal(findTag(noDaysTree, 'canvas').length, 0)
+  const noDaysText = []
+  const walkNoDays = (node) => {
+    if (!node || typeof node !== 'object') return
+    if (typeof node.children[0] === 'string' && typeof node.tag === 'string') noDaysText.push(node.children.join(''))
+    for (const child of node.children || []) walkNoDays(child)
+  }
+  walkNoDays(noDaysTree)
+  const noDaysJoined = noDaysText.join('|')
+  assert.equal(noDaysJoined.includes('近 7 日'), false)
+  assert.equal(noDaysJoined.includes('合计 0'), false)
+  assert.equal(noDaysJoined.includes('成功率'), false)
+})
+
+test('modal: a zero week shows the empty state and keeps the totals and details button', async () => {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 0, calls: 0, success: 0, failure: 0, days: WEEK_ZERO_DAYS },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const Modal = createModalComponent(modalDeps(store, openStore))
+  openStore.toggle()
+  const tree = Modal()
+  const week = tree.children[0].children[3]
+  const empty = week.children[2]
+  assert.match(empty.props.className, /dtt-empty-week/)
+  assert.equal(empty.children[0], '近 7 日暂无数据')
+  assert.equal(findTag(week, 'canvas').length, 0)
+  const weekTotal = week.children[0].children[0].children[1]
+  assert.equal(weekTotal.children[0], '合计 0 tokens · 0 次请求')
+  assert.equal(week.children[0].children[1].tag, 'button') // details button stays
+})
+
+test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps to the nearest day', async () => {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 120000000, calls: 40, success: 38, failure: 2, days: WEEK_DAYS },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const Modal = createModalComponent(modalDeps(store, openStore))
+  openStore.toggle()
+  const tree = Modal()
+  const chartBlock = findTag(tree, 'div').find((node) => node.props.className === 'dtt-chart')
+  // 320px wide: 7 slots over a 216px plot → a day is 30.857px wide
+  const target = { clientWidth: 320, clientHeight: 180 }
+  const slotCenterOf = (index) => 52 + ((320 - 52 - 52) / 7) * (index + 0.5)
+
+  // hover the last day (today): tooltip with exact values + the 今天 marker
+  chartBlock.props.onPointerMove({ offsetX: slotCenterOf(6), currentTarget: target })
+  const hovered = Modal()
+  const tooltip = findTag(hovered, 'div').find((node) => node.props.className === 'dtt-tooltip')
+  assert.ok(tooltip, 'tooltip renders while hovering')
+  // no measured chart width in the fake tree: the card rides the center
+  assert.equal(tooltip.props.style.left, '50%')
+  const tooltipText = []
+  const walkTooltip = (node) => {
+    if (!node || typeof node !== 'object') return
+    if (typeof node.children[0] === 'string' && typeof node.tag === 'string') tooltipText.push(node.children.join(''))
+    for (const child of node.children || []) walkTooltip(child)
+  }
+  walkTooltip(tooltip)
+  const joined = tooltipText.join('|')
+  assert.match(joined, /今天 12-15/)
+  assert.match(joined, /96,000/) // exact tokens
+  assert.match(joined, /10/) // requests
+  assert.match(joined, /9/) // success
+  assert.match(joined, /1/) // failure
+
+  // pointer down maps too, and hovering an earlier day swaps the content
+  chartBlock.props.onPointerDown({ offsetX: slotCenterOf(1), currentTarget: target })
+  const day1 = Modal()
+  const tooltip1 = findTag(day1, 'div').find((node) => node.props.className === 'dtt-tooltip')
+  const text1 = []
+  walkTooltipNode(tooltip1)
+  function walkTooltipNode(node) {
+    if (!node || typeof node !== 'object') return
+    if (typeof node.children[0] === 'string' && typeof node.tag === 'string') text1.push(node.children.join(''))
+    for (const child of node.children || []) walkTooltipNode(child)
+  }
+  assert.match(text1.join('|'), /12-10/)
+  assert.doesNotMatch(text1.join('|'), /今天/)
+
+  // leaving the chart hides the tooltip
+  chartBlock.props.onPointerLeave()
+  const left = Modal()
+  assert.equal(findTag(left, 'div').some((node) => node.props.className === 'dtt-tooltip'), false)
+})
+
+test('modal: stale note rides ready data; Esc closes and cleanup resets transient state', async () => {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+  // a ready snapshot whose refresh failed afterwards: stale flag, days kept
+  const staleStore = createTodayTokensStore({
+    fetchImpl: fakeFetch([
+      { body: { ok: true, date: '2026-12-15', tokens: 10, calls: 1, success: 1, failure: 0, days: WEEK_DAYS } },
+      new Error('network down'),
+    ]),
+  })
+  await staleStore.refresh()
+  await staleStore.refresh() // the second refresh fails: stale flag rides the ready data
+  const openStore = makeOpenStore()
+  const Modal = createModalComponent(modalDeps(staleStore, openStore))
   openStore.toggle()
   const tree = Modal()
   const text = []
@@ -654,23 +1064,13 @@ test('modal: stale and empty states, Esc closes only the topmost dialog', async 
     for (const child of node.children || []) walk(child)
   }
   walk(tree)
-  assert.match(text.join('|'), /暂无数据/)
-  // empty state keeps both section labels and the same structure
-  const emptyMain = tree.children[0].children[1]
-  assert.equal(emptyMain.props.className, 'dtt-modal-main')
-  assert.equal(emptyMain.children[0].props.className, 'dtt-section-label')
-  assert.equal(emptyMain.children[0].children[0], '消耗 tokens 数')
-  const emptyCalls = tree.children[0].children[2]
-  assert.match(emptyCalls.props.className, /dtt-calls-section/)
-  assert.equal(emptyCalls.children[0].children[0], '调用次数')
-
-  // stale note on a failed refresh with an older value in place
-  openStore.close()
-  const staleStore = readyStore({ body: { ok: true, date: '2026-12-15', tokens: 10, calls: 1, success: 1, failure: 0 } })
-  await staleStore.refresh()
-  const staleModal = createModalComponent(modalDeps(staleStore, openStore))
-  const staleTree = staleModal()
-  assert.equal(staleTree, null) // still closed
+  assert.match(text.join('|'), /数据可能不是最新/)
+  // ready data still renders in full
+  assert.match(text.join('|'), /近 7 日/)
+  assert.match(tree.children[0].children[1].props.className, /dtt-today/)
+  const staleCalls = tree.children[0].children[1].children[0].children[1]
+  assert.match(staleCalls.props.className, /dtt-calls-section/)
+  assert.equal(staleCalls.children[0].children[0], '调用次数')
 
   // Esc handling: a stub document captures the keydown listener
   const listeners = {}
@@ -681,15 +1081,31 @@ test('modal: stale and empty states, Esc closes only the topmost dialog', async 
     querySelectorAll: () => [],
   }
   try {
-    openStore.toggle()
+    openStore.close()
+    // expand details + hover first: cleanup on close must reset both
+    const freshOpenStore = makeOpenStore()
+    const freshModal = createModalComponent(modalDeps(await createReadyStoreWithDays(), freshOpenStore))
+    freshOpenStore.toggle()
+    const freshTree = freshModal()
+    const detailsBtn = freshTree.children[0].children[3].children[0].children[1]
+    detailsBtn.props.onClick()
+    assert.equal(freshModal().children[0].children[4].props.className.includes('dtt-details-closed'), false)
+    const chartBlock = findTag(freshTree, 'div').find((node) => node.props.className === 'dtt-chart')
+    chartBlock.props.onPointerMove({ offsetX: 200, currentTarget: { clientWidth: 320, clientHeight: 180 } })
+    assert.ok(findTag(freshModal(), 'div').some((node) => node.props.className === 'dtt-tooltip'))
+    // run the lifecycle effect and its cleanup: details + hover reset for the next open
     harness.effects.length = 0
-    Modal()
-    const escEffects = harness.effects.splice(0)
-    assert.ok(escEffects.length >= 1)
-    for (const effect of escEffects) {
+    freshModal()
+    const lifecycleEffects = harness.effects.splice(0)
+    assert.ok(lifecycleEffects.length >= 1)
+    for (const effect of lifecycleEffects) {
       const cleanup = effect.fn()
       if (cleanup) cleanup()
     }
+    const reopened = freshModal()
+    const reopenedDetails = findTag(reopened, 'div').find((node) => node.props.id === 'dtt-details-table')
+    assert.match(reopenedDetails.props.className, /dtt-details-closed/)
+    assert.equal(findTag(reopened, 'div').some((node) => node.props.className === 'dtt-tooltip'), false)
     // after cleanup the keydown listener is gone: no throw, state unchanged
     assert.equal(listeners.keydown, undefined)
   } finally {
@@ -697,6 +1113,12 @@ test('modal: stale and empty states, Esc closes only the topmost dialog', async 
     openStore.close()
   }
 })
+
+async function createReadyStoreWithDays() {
+  const store = readyStore({ body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS } })
+  await store.refresh()
+  return store
+}
 
 test('gauge: success rate math and canvas drawing use arcs and strokes', async () => {
   const gauge = harness.mods.get('client.gauge.js').exports
@@ -779,18 +1201,21 @@ test('modal lifecycle: cleanup restores focus once and disconnects the observers
   }
   try {
     const draws = []
+    const gaugeCanvas = { addEventListener: () => {} }
+    const chartCanvas = { addEventListener: () => {} }
     const cleanup = wireDialogLifecycle({
       dialog,
-      canvas: { addEventListener: () => {} },
+      canvases: [gaugeCanvas, chartCanvas],
       draw: () => draws.push(1),
       onEscape: () => {},
       doc: globalThis.document,
     })
     assert.equal(closeFocus.length, 1) // initial focus on the close button
     assert.equal(listeners.get('keydown') instanceof Function, true)
-    // two observer INSTANCES (resize + theme); the theme one watches two
-    // targets (documentElement + body), so count unique instances
+    // two observer INSTANCES (resize + theme); the resize one watches both
+    // canvases, the theme one watches documentElement + body
     assert.equal(new Set(observed).size, 2)
+    assert.equal(observed.length, 4) // both canvases observed by the resize observer
 
     cleanup()
     assert.equal(listeners.has('keydown'), false) // listener removed
@@ -803,4 +1228,248 @@ test('modal lifecycle: cleanup restores focus once and disconnects the observers
     globalThis.MutationObserver = savedMO
     globalThis.document = savedDoc
   }
+})
+
+test('chart: niceMax climbs the 1/2/5 ladder and stays safe on zero and huge values', async () => {
+  const { niceMax } = harness.mods.get('client.chart.js').exports
+  assert.equal(niceMax(0), 1)
+  assert.equal(niceMax(-5), 1)
+  assert.equal(niceMax(NaN), 1)
+  assert.equal(niceMax(Infinity), 1)
+  assert.equal(niceMax('x'), 1)
+  assert.equal(niceMax(0.5), 1)
+  assert.equal(niceMax(1), 1)
+  assert.equal(niceMax(1.2), 2)
+  assert.equal(niceMax(2), 2)
+  assert.equal(niceMax(4.9), 5)
+  assert.equal(niceMax(7), 10)
+  assert.equal(niceMax(11), 20)
+  assert.equal(niceMax(95), 100)
+  assert.equal(niceMax(100), 100)
+  assert.equal(niceMax(101), 200)
+  assert.equal(niceMax(96), 100)
+  assert.equal(niceMax(1e12), 1e12)
+  assert.equal(niceMax(2.5e12), 5e12)
+})
+
+test('chart: layoutChart builds slots, bars, line points and 4 grid lines', async () => {
+  const { layoutChart } = harness.mods.get('client.chart.js').exports
+  const days = [
+    { date: '2026-12-09', tokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-10', tokens: 5000, calls: 2, success: 2, failure: 0 },
+    { date: '2026-12-11', tokens: 10000, calls: 4, success: 4, failure: 0 },
+    { date: '2026-12-12', tokens: 0, calls: 1, success: 1, failure: 0 },
+    { date: '2026-12-13', tokens: 20000, calls: 8, success: 7, failure: 1 },
+    { date: '2026-12-14', tokens: 10000, calls: 5, success: 5, failure: 0 },
+    { date: '2026-12-15', tokens: 30000, calls: 10, success: 9, failure: 1 },
+  ]
+  const geometry = layoutChart(320, 180, days)
+  assert.equal(geometry.width, 320)
+  assert.equal(geometry.height, 180)
+  assert.deepEqual(geometry.slots.length, 7)
+  assert.equal(geometry.slots[0].x, 52)
+  // 7 equal slots over the plot width
+  const slotW = (320 - 52 - 52) / 7
+  assert.ok(Math.abs(geometry.slots[6].center - (52 + slotW * 6.5)) < 1e-9)
+  // token axis: max 30000 → niceMax 50000; calls: max 10 → niceMax 10
+  assert.equal(geometry.tokenMax, 50000)
+  assert.equal(geometry.callMax, 10)
+  // bars: heights proportional to tokens / tokenMax, sitting on the baseline
+  const plotBottom = geometry.plot.y + geometry.plot.h
+  assert.ok(Math.abs(geometry.bars[0].h) < 1e-9) // zero tokens → zero-height bar
+  assert.ok(Math.abs(geometry.bars[6].h - geometry.plot.h * (30000 / 50000)) < 1e-9)
+  assert.ok(Math.abs(geometry.bars[6].y + geometry.bars[6].h - plotBottom) < 1e-9)
+  // line points ride the call axis at the slot centers
+  assert.ok(Math.abs(geometry.line[6].y - (plotBottom - geometry.plot.h * (10 / 10))) < 1e-9)
+  assert.ok(Math.abs(geometry.line[0].y - plotBottom) < 1e-9) // zero calls → baseline
+  // 4 horizontal grid lines from baseline to top
+  assert.equal(geometry.gridLines.length, 4)
+  assert.equal(geometry.gridLines[0].tokens, 0)
+  assert.ok(Math.abs(geometry.gridLines[1].tokens - 50000 / 3) < 1e-6)
+  assert.ok(Math.abs(geometry.gridLines[2].tokens - 100000 / 3) < 1e-6)
+  assert.equal(geometry.gridLines[3].tokens, 50000)
+  assert.ok(Math.abs(geometry.gridLines[3].y - geometry.plot.y) < 1e-9)
+  assert.ok(Math.abs(geometry.gridLines[0].y - plotBottom) < 1e-9)
+  // every coordinate is finite
+  for (const bar of geometry.bars) {
+    for (const value of [bar.x, bar.y, bar.w, bar.h]) assert.ok(Number.isFinite(value))
+  }
+  for (const point of geometry.line) {
+    for (const value of [point.x, point.y]) assert.ok(Number.isFinite(value))
+  }
+})
+
+test('chart: layoutChart stays finite for zero, empty and garbage input', async () => {
+  const { layoutChart } = harness.mods.get('client.chart.js').exports
+  for (const [width, height, days] of [
+    [320, 180, []],
+    [0, 0, null],
+    [-10, -10, 'garbage'],
+    [320, 180, null],
+    [320, 180, [null, undefined, 42]],
+    [320, 180, [{ tokens: NaN, calls: Infinity }]],
+  ]) {
+    const geometry = layoutChart(width, height, days)
+    assert.ok(Number.isFinite(geometry.tokenMax) && geometry.tokenMax > 0)
+    assert.ok(Number.isFinite(geometry.callMax) && geometry.callMax > 0)
+    for (const bar of geometry.bars) {
+      for (const value of [bar.x, bar.y, bar.w, bar.h]) {
+        assert.ok(Number.isFinite(value), `bar coordinate ${value} must be finite`)
+      }
+    }
+    for (const point of geometry.line) {
+      for (const value of [point.x, point.y]) assert.ok(Number.isFinite(value), `line coordinate ${value} must be finite`)
+    }
+  }
+})
+
+test('chart: hitTestDay maps an x to the slot under it', async () => {
+  const { layoutChart, hitTestDay } = harness.mods.get('client.chart.js').exports
+  const geometry = layoutChart(320, 180, new Array(7).fill({ tokens: 0, calls: 0 }))
+  const slotW = (320 - 52 - 52) / 7
+  assert.equal(hitTestDay(geometry, 52), 0)
+  assert.equal(hitTestDay(geometry, 52 + slotW * 0.5), 0)
+  assert.equal(hitTestDay(geometry, 52 + slotW * 3.2), 3)
+  assert.equal(hitTestDay(geometry, 268), null) // past the last slot's end
+  assert.equal(hitTestDay(geometry, 0), null)
+  assert.equal(hitTestDay(geometry, 1000), null)
+  for (const bad of [null, undefined, 'x']) assert.equal(hitTestDay(bad, 100), null)
+  assert.equal(hitTestDay(geometry, NaN), null)
+  assert.equal(hitTestDay(geometry, undefined), null)
+})
+
+function recordingCtx() {
+  const calls = { clearRect: [], fillRect: [], fillText: [], arcs: [], strokes: 0, fills: 0, moveTo: [], lineTo: [], begins: 0 }
+  const ctx = {
+    clearRect: (...args) => calls.clearRect.push(args),
+    fillRect: (...args) => calls.fillRect.push(args),
+    fillText: (...args) => calls.fillText.push(args),
+    arc: (...args) => calls.arcs.push(args),
+    stroke: () => { calls.strokes += 1 },
+    fill: () => { calls.fills += 1 },
+    beginPath: () => { calls.begins += 1 },
+    moveTo: (...args) => calls.moveTo.push(args),
+    lineTo: (...args) => calls.lineTo.push(args),
+    globalAlpha: 1,
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: '',
+  }
+  return { ctx, calls }
+}
+
+test('chart: drawChart paints band, grid, bars, line, dots and tick labels', async () => {
+  const { layoutChart, drawChart } = harness.mods.get('client.chart.js').exports
+  const days = new Array(7).fill(null).map((_, index) => ({
+    date: `2026-12-${String(index + 9).padStart(2, '0')}`,
+    tokens: (index + 1) * 1000,
+    calls: index + 1,
+    success: index + 1,
+    failure: 0,
+  }))
+  const geometry = layoutChart(320, 180, days)
+  const { ctx, calls } = recordingCtx()
+  const colors = { bar: '#0af', line: '#333', grid: '#eee', text: '#888', hover: 'rgba(1,1,1,0.1)' }
+  drawChart(ctx, geometry, days, {
+    hoverIndex: 2,
+    colors,
+    labels: {
+      left: (value) => `L${Math.round(value)}`,
+      right: (value) => `R${Math.round(value)}`,
+      days: days.map((day) => day.date.slice(5)),
+    },
+  })
+
+  assert.ok(calls.clearRect.length >= 1)
+  // hover reference band behind the hovered slot
+  assert.ok(calls.fillRect.length >= 1)
+  // 4 grid line strokes + 1 polyline stroke
+  assert.equal(calls.strokes, 5)
+  // 7 bars filled
+  assert.equal(calls.fillRect.length - 1, 7) // 1 band + 7 bars
+  // paths: 4 grid line starts + 1 line start; 4 grid line ends + 6 line points
+  assert.equal(calls.moveTo.length, 5)
+  assert.equal(calls.lineTo.length, 10)
+  // 7 dots (arcs)
+  assert.equal(calls.arcs.length, 7)
+  // tick labels: 4 left + 4 right + 7 x labels
+  assert.equal(calls.fillText.length, 4 + 4 + 7)
+  assert.deepEqual(calls.fillText.slice(0, 8).map((call) => call[0]), ['L0', 'R0', 'L3333', 'R3', 'L6667', 'R7', 'L10000', 'R10'])
+  assert.deepEqual(calls.fillText.slice(8).map((call) => call[0]), days.map((day) => day.date.slice(5)))
+})
+
+test('chart: drawChart dims the other bars on hover and highlights the hovered dot', async () => {
+  const { layoutChart, drawChart } = harness.mods.get('client.chart.js').exports
+  const days = new Array(7).fill(null).map((_, index) => ({ tokens: index, calls: index }))
+  const geometry = layoutChart(320, 180, days)
+  const { ctx, calls } = recordingCtx()
+  drawChart(ctx, geometry, days, { hoverIndex: 3, colors: {} })
+  // no labels supplied: only the shapes are drawn
+  assert.equal(calls.fillText.length, 0)
+  assert.ok(calls.fillRect.length >= 8)
+  assert.equal(calls.arcs.length, 7)
+  // without hover: full alpha everywhere, one uniform dot size
+  const { ctx: ctx2, calls: calls2 } = recordingCtx()
+  drawChart(ctx2, geometry, days, { colors: {} })
+  assert.equal(calls2.arcs.length, 7)
+  assert.ok(new Set(calls2.arcs.map((arc) => arc[2])).size === 1)
+})
+
+test('chart: colors resolve from theme tokens with per-token fallbacks', async () => {
+  const { resolveChartColors, COLOR_TOKENS } = harness.mods.get('client.chart.js').exports
+  assert.equal(COLOR_TOKENS.bar, '--dsw-alias-state-business-primary')
+  assert.equal(COLOR_TOKENS.line, '--dsw-alias-label-primary')
+  assert.equal(COLOR_TOKENS.grid, '--dsw-alias-border-l2')
+  assert.equal(COLOR_TOKENS.text, '--dsw-alias-label-tertiary')
+  const colors = resolveChartColors((name) => {
+    if (name === '--dsw-alias-state-business-primary') return ' #3b82f6 '
+    if (name === '--dsw-alias-label-primary') return '#8a8f98'
+    return ''
+  })
+  assert.equal(colors.bar, '#3b82f6')
+  assert.equal(colors.line, '#8a8f98')
+  assert.ok(colors.grid && colors.text && colors.hover, 'the rest have fallbacks')
+  const failing = resolveChartColors(() => { throw new Error('boom') })
+  for (const key of Object.keys(COLOR_TOKENS)) assert.ok(failing[key], `${key} still has a fallback`)
+})
+
+test('modal: chartXLabels marks only the last day when it is the snapshot date', async () => {
+  const { chartXLabels } = harness.mods.get('client.modal.js').exports
+  const t = modalT()
+  const format = harness.mods.get('client.format.js').exports
+  const days = WEEK_DAYS
+  // the window ends on the snapshot's date: that label reads「今天」
+  assert.deepEqual(chartXLabels(days, '2026-12-15', t, format), [
+    '12-09', '12-10', '12-11', '12-12', '12-13', '12-14', '今天',
+  ])
+  // the snapshot date outside the window (e.g. just past midnight): plain labels
+  assert.deepEqual(chartXLabels(days, '2026-12-16', t, format), [
+    '12-09', '12-10', '12-11', '12-12', '12-13', '12-14', '12-15',
+  ])
+  assert.deepEqual(chartXLabels(days, null, t, format), [
+    '12-09', '12-10', '12-11', '12-12', '12-13', '12-14', '12-15',
+  ])
+  for (const bad of [null, undefined, 'x', 42]) {
+    assert.deepEqual(chartXLabels(bad, '2026-12-15', t, format), [])
+  }
+})
+
+test('modal: tooltipLeftPx clamps the card inside the measured chart width', async () => {
+  const { tooltipLeftPx } = harness.mods.get('client.modal.js').exports
+  // 320px wide chart: slots run over 320-52-52=216px, a day is 30.857px
+  assert.equal(tooltipLeftPx(3, 7, 320), 160) // center slot: exact
+  assert.equal(tooltipLeftPx(0, 7, 320), 100) // first slot's center clamps to the half-width
+  assert.equal(tooltipLeftPx(6, 7, 320), 220) // last slot's center clamps to width - half-width
+  // one decimal, no fraction noise
+  assert.equal(Number.isInteger(tooltipLeftPx(2, 7, 320)), true)
+  // no measurement → null (the caller centers the card instead)
+  for (const bad of [null, undefined, 0, -10, NaN, '320']) {
+    assert.equal(tooltipLeftPx(3, 7, bad), null)
+  }
+  // a bad count falls back to 7 slots
+  assert.equal(tooltipLeftPx(3, 'x', 320), 160)
+  // a bad hover index degrades to the first slot's clamped position
+  assert.equal(tooltipLeftPx(null, 7, 320), 100)
 })

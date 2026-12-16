@@ -8,8 +8,8 @@
 /** Current ledger document version. */
 export const LEDGER_VERSION = 3
 
-/** How many recent calendar days survive a flush. */
-export const MAX_LEDGER_DAYS = 2
+/** How many recent calendar days survive a flush (a full 7-day window plus headroom). */
+export const MAX_LEDGER_DAYS = 8
 
 /**
  * The local calendar day of a date, as `YYYY-MM-DD`.
@@ -22,6 +22,29 @@ export function localDateKey(date = new Date()) {
   const month = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+/**
+ * Shift a `YYYY-MM-DD` calendar key by whole local calendar days.
+ *
+ * The arithmetic runs on UTC day boundaries, so daylight-saving changes can
+ * never repeat or skip a calendar day: a day key is a date, not an instant.
+ * @param dateKey - `YYYY-MM-DD` bucket.
+ * @param delta - whole days to add (negative goes back).
+ * @returns the shifted key, or `null` when the input is not a real day key.
+ */
+export function shiftDateKey(dateKey, delta) {
+  if (!isDayKey(dateKey)) return null
+  const step = typeof delta === 'number' && Number.isInteger(delta) ? delta : NaN
+  if (Number.isNaN(step)) return null
+  const year = Number(dateKey.slice(0, 4))
+  const month = Number(dateKey.slice(5, 7))
+  const day = Number(dateKey.slice(8, 10))
+  const base = new Date(Date.UTC(year, month - 1, day))
+  // Date.UTC normalizes impossible dates (e.g. 2026-02-30): reject them.
+  if (base.getUTCFullYear() !== year || base.getUTCMonth() !== month - 1 || base.getUTCDate() !== day) return null
+  const shifted = new Date(base.getTime() + step * 86400000)
+  return `${String(shifted.getUTCFullYear()).padStart(4, '0')}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`
 }
 
 /**
@@ -100,7 +123,7 @@ export function emptyDay() {
 }
 
 /** Whether a string is a `YYYY-MM-DD` calendar key. */
-function isDayKey(key) {
+export function isDayKey(key) {
   return typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key)
 }
 
@@ -235,6 +258,40 @@ export function todayTotals(ledger, dateKey) {
  */
 export function todayTokens(ledger, dateKey) {
   return todayTotals(ledger, dateKey).tokens
+}
+
+/**
+ * The most recent `count` calendar days ending at `endKey`, oldest first.
+ *
+ * Days without records count as zeros, so a caller always receives exactly
+ * `count` rows and can chart a full window; `calls` is the derived
+ * `success + failure` of the day.
+ * @param ledger - ledger document.
+ * @param endKey - `YYYY-MM-DD` the window ends on (inclusive, usually today).
+ * @param count - how many days the window spans (default 7).
+ * @returns `[{ date, tokens, calls, success, failure }, ...]`, oldest first;
+ *   an unusable `endKey` yields rows with `date: null` and zero totals.
+ */
+export function recentDays(ledger, endKey, count = 7) {
+  const total = typeof count === 'number' && Number.isInteger(count) && count > 0 ? count : 7
+  const days = ledger !== null && typeof ledger === 'object' && ledger.days !== null && typeof ledger.days === 'object'
+    ? ledger.days
+    : {}
+  const rows = []
+  for (let index = total - 1; index >= 0; index -= 1) {
+    const date = shiftDateKey(endKey, -index)
+    const day = date === null
+      ? emptyDay()
+      : todayTotals({ days }, date)
+    rows.push({
+      date,
+      tokens: day.tokens,
+      success: day.success,
+      failure: day.failure,
+      calls: day.success + day.failure,
+    })
+  }
+  return rows
 }
 
 /**

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Today tokens",
-    "description": "Shows today's token usage and request count above the sidebar account menu; clicking opens a today usage dashboard (success-rate gauge ring + success/failure counters). Backfills the current day from session logs on startup (fork-inherited events excluded; successes = assistant/message + llm compaction summaries + title requests, failures = assistant/attempt + compaction errors), then accumulates live events; resets at the host's local midnight. The collapsed rail shows the token value only."
+    "description": "Shows today's token usage and request count above the sidebar account menu; clicking opens a today usage dashboard (success-rate gauge ring + success/failure counters + a 7-day bar/line chart and details table). Re-backfills the last 7 days from session logs on every host startup (fork-inherited events excluded; successes = assistant/message + llm compaction summaries + title requests, failures = assistant/attempt + compaction errors), then accumulates live events; resets at the host's local midnight. The collapsed rail shows the token value only."
   }
 }

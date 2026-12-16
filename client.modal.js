@@ -1,8 +1,10 @@
 /**
  * The dashboard modal of the today-tokens bundle, mounted on the host's
  * `shell.overlay` slot: a themed overlay with one centered dialog card —
- * today's token hero, a canvas success-rate gauge ring, the day's three
- * call counters, and the counting-scope footnote.
+ * while the day's data loads, a spinner placeholder; once ready, today's
+ * token hero with the success-rate gauge ring, the day's three call
+ * counters, and a near-7-days section (bar/line chart with hover tooltip,
+ * plus an expandable details table).
  *
  * Everything here rides theme tokens and the shared stores; the chunk owns
  * the dialog lifecycle (Esc stack guard, focus trap and restore, observers)
@@ -17,7 +19,58 @@ window.__ModuleLoader__.load({
   chunk: 'client.modal.js',
   factory() {
     /** Size of the gauge canvas in CSS pixels (matches the CSS rule). */
-    const GAUGE_SIZE = 132
+    const GAUGE_SIZE = 120
+
+    /** Rendered chart height in CSS pixels (matches the CSS rule). */
+    const CHART_HEIGHT = 180
+
+    /** Default chart width when the canvas has not been measured yet. */
+    const CHART_DEFAULT_WIDTH = 320
+
+    /** The details table's id, the expand button's `aria-controls` target. */
+    const DETAILS_ID = 'dtt-details-table'
+
+    /** Half the tooltip's worst-case width, for px clamping inside the chart. */
+    const TOOLTIP_HALF_WIDTH = 100
+
+    /** The chart margins the tooltip position maps into (mirror client.chart.js). */
+    const CHART_MARGINS = { left: 52, right: 52 }
+
+    /**
+     * A tiny external store for one nullable index (the hovered chart day),
+     * shaped like the open store so the modal's render can ride
+     * `useSyncExternalStore` without local React state.
+     * @returns `{ getSnapshot, subscribe, set, reset }`.
+     */
+    function createIndexStore() {
+      const listeners = new Set()
+      let index = null
+      const emit = () => {
+        for (const listener of [...listeners]) {
+          try {
+            listener()
+          } catch (error) {
+            console.warn('[dsh-today-tokens] index listener failed', error)
+          }
+        }
+      }
+      return {
+        getSnapshot: () => index,
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        set(next) {
+          const value = typeof next === 'number' && Number.isInteger(next) && next >= 0 ? next : null
+          if (value === index) return
+          index = value
+          emit()
+        },
+        reset() {
+          this.set(null)
+        },
+      }
+    }
 
     /**
      * Whether an element is a focusable dialog control.
@@ -34,14 +87,14 @@ window.__ModuleLoader__.load({
      * topmost open one (a host modal or another plugin's overlay above
      * keeps theirs), Tab cycles inside, focus lands on the close button and
      * returns to `[data-dtt-trigger]` on close. Redraw observers for the
-     * gauge (container resize + theme attribute changes) come back the
-     * same way.
-     * @param deps - `dialog` (the dialog element), `canvas` (the gauge
-     *   canvas), `draw` (redraw callback), `onEscape` (close request),
-     *   `doc` (document).
+     * gauge and chart canvases (each canvas resize + theme attribute
+     * changes) come back the same way.
+     * @param deps - `dialog` (the dialog element), `canvases` (the canvases
+     *   to resize-observe; a single legacy `canvas` also works), `draw`
+     *   (redraw callback), `onEscape` (close request), `doc` (document).
      * @returns a cleanup function.
      */
-    function wireDialogLifecycle({ dialog, canvas, draw, onEscape, doc }) {
+    function wireDialogLifecycle({ dialog, canvases, canvas, draw, onEscape, doc }) {
       if (!doc || typeof doc.addEventListener !== 'function') return () => {}
 
       const focusables = () => {
@@ -95,10 +148,14 @@ window.__ModuleLoader__.load({
 
       const cleanups = [() => doc.removeEventListener('keydown', onKeyDown, true)]
 
-      // redraws: container resize and theme changes, when the browser has them
-      if (typeof ResizeObserver === 'function' && canvas && typeof canvas.addEventListener === 'function') {
+      // redraws: every canvas resizes independently and theme changes
+      // recolor both, when the browser has the observers
+      const watchList = [...(Array.isArray(canvases) ? canvases : []), ...(canvas ? [canvas] : [])]
+      if (typeof ResizeObserver === 'function') {
         const resize = new ResizeObserver(() => draw())
-        resize.observe(canvas)
+        for (const watch of watchList) {
+          if (watch && typeof watch.addEventListener === 'function') resize.observe(watch)
+        }
         cleanups.push(() => {
           try {
             resize.disconnect()
@@ -133,29 +190,136 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Read the gauge theme colors through a computed-style probe.
+     * Read the theme colors through one computed-style probe, for both the
+     * gauge and the chart resolvers.
      * @param doc - document.
      * @param gauge - the `client.gauge.js` exports.
-     * @returns `{ success, error, track, text }`.
+     * @param chart - the `client.chart.js` exports.
+     * @returns `{ gauge: {success,...}, chart: {bar,...} }`.
      */
-    function themeColors(doc, gauge) {
+    function themeColors(doc, gauge, chart) {
       try {
         const probe = doc.createElement('div')
         probe.style.display = 'none'
         ;(doc.body || doc.documentElement).appendChild(probe)
         const styles = doc.defaultView ? doc.defaultView.getComputedStyle(probe) : null
-        const colors = gauge.resolveGaugeColors((name) => (styles ? styles.getPropertyValue(name) : ''))
+        const read = (name) => (styles ? styles.getPropertyValue(name) : '')
+        const colors = {
+          gauge: gauge.resolveGaugeColors(read),
+          chart: chart ? chart.resolveChartColors(read) : null,
+        }
         ;(doc.body || doc.documentElement).removeChild(probe)
         return colors
       } catch {
-        return gauge.resolveGaugeColors(null)
+        return {
+          gauge: gauge.resolveGaugeColors(null),
+          chart: chart ? chart.resolveChartColors(null) : null,
+        }
       }
+    }
+
+    /**
+     * The rendered CSS width of a pointer-event target, for pointer → day
+     * mapping without touching layout.
+     * @param target - the event's `currentTarget`.
+     */
+    function targetWidthOf(target) {
+      if (!target || typeof target !== 'object') return 0
+      if (typeof target.clientWidth === 'number' && Number.isFinite(target.clientWidth) && target.clientWidth > 0) {
+        return target.clientWidth
+      }
+      if (typeof target.getBoundingClientRect === 'function') {
+        try {
+          const rect = target.getBoundingClientRect()
+          if (rect && typeof rect.width === 'number' && Number.isFinite(rect.width) && rect.width > 0) return rect.width
+        } catch { /* no layout available */ }
+      }
+      return 0
+    }
+
+    /**
+     * The rendered CSS height of a pointer-event target.
+     * @param target - the event's `currentTarget`.
+     */
+    function targetHeightOf(target) {
+      if (!target || typeof target !== 'object') return 0
+      if (typeof target.clientHeight === 'number' && Number.isFinite(target.clientHeight) && target.clientHeight > 0) {
+        return target.clientHeight
+      }
+      if (typeof target.getBoundingClientRect === 'function') {
+        try {
+          const rect = target.getBoundingClientRect()
+          if (rect && typeof rect.height === 'number' && Number.isFinite(rect.height) && rect.height > 0) return rect.height
+        } catch { /* no layout available */ }
+      }
+      return 0
+    }
+
+    /**
+     * The pointer's x inside the chart area: `offsetX` when the event offers
+     * one (React wraps it under `nativeEvent`), else `clientX` minus the
+     * target's left edge.
+     * @param event - the pointer event, or anything.
+     * @param target - the event's `currentTarget`.
+     */
+    function pointerXOf(event, target) {
+      if (!event || typeof event !== 'object') return null
+      const raw = event.nativeEvent !== undefined && event.nativeEvent !== null && typeof event.nativeEvent === 'object'
+        ? event.nativeEvent
+        : event
+      if (typeof raw.offsetX === 'number' && Number.isFinite(raw.offsetX)) return raw.offsetX
+      if (typeof event.clientX === 'number' && Number.isFinite(event.clientX)
+        && target && typeof target.getBoundingClientRect === 'function') {
+        try {
+          const rect = target.getBoundingClientRect()
+          if (rect && typeof rect.left === 'number' && Number.isFinite(rect.left)) return event.clientX - rect.left
+        } catch { /* no layout available */ }
+      }
+      return null
+    }
+
+    /**
+     * The x labels of the chart's date row: `MM-DD` per day, except the last
+     * day when it is the snapshot's own date — that one reads「今天」/「Today」.
+     * @param days - the `days` rows, oldest first.
+     * @param todayKey - the snapshot's `date`, or null.
+     * @param t - the locale template function.
+     * @param format - the format module.
+     * @returns one label string per day.
+     */
+    function chartXLabels(days, todayKey, t, format) {
+      const list = Array.isArray(days) ? days : []
+      return list.map((day, index) => {
+        if (day && day.date === todayKey && index === list.length - 1) return t('todayMark')
+        return format.formatMonthDay(day ? day.date : null)
+      })
+    }
+
+    /**
+     * The tooltip's left edge in chart pixels: the hovered slot's center,
+     * clamped so the card (half-width estimate + safety margin) never spills
+     * out of the container. No measured width falls back to `null` and the
+     * caller centers the card instead.
+     * @param hoverIndex - the hovered day index.
+     * @param count - the number of day slots.
+     * @param chartWidth - the measured chart width in CSS pixels, or null.
+     * @returns the clamped left pixel, or `null` without a measurement.
+     */
+    function tooltipLeftPx(hoverIndex, count, chartWidth) {
+      if (!(typeof chartWidth === 'number' && Number.isFinite(chartWidth) && chartWidth > 0)) return null
+      const total = Number.isInteger(count) && count > 0 ? count : 7
+      const index = Number.isInteger(hoverIndex) && hoverIndex >= 0 && hoverIndex < total ? hoverIndex : 0
+      const slot = (chartWidth - CHART_MARGINS.left - CHART_MARGINS.right) / total
+      const center = CHART_MARGINS.left + slot * (index + 0.5)
+      const clamped = Math.min(chartWidth - TOOLTIP_HALF_WIDTH, Math.max(TOOLTIP_HALF_WIDTH, center))
+      return Math.round(clamped)
     }
 
     /**
      * Build the modal component against the shared stores.
      * @param deps - `React`, `store` (data), `openStore` (open state),
-     *   `format`, `css`, `t`, `gauge` (the client.gauge.js exports).
+     *   `format`, `css`, `t`, `gauge` (the client.gauge.js exports),
+     *   `chart` (the client.chart.js exports).
      * @returns the modal component.
      */
     function createModalComponent(deps) {
@@ -167,17 +331,62 @@ window.__ModuleLoader__.load({
       const css = deps.css
       const t = deps.t
       const gauge = deps.gauge
+      const chart = deps.chart
+
+      // Per-component hover and details state, shaped as external stores so
+      // the render can subscribe without local React state. They reset when
+      // the dialog closes.
+      const hoverStore = createIndexStore()
+      const detailsListeners = new Set()
+      let detailsExpanded = false
+      const detailsEmit = () => {
+        for (const listener of [...detailsListeners]) {
+          try {
+            listener()
+          } catch (error) {
+            console.warn('[dsh-today-tokens] details listener failed', error)
+          }
+        }
+      }
+      const detailsStore = {
+        subscribe(listener) {
+          detailsListeners.add(listener)
+          return () => detailsListeners.delete(listener)
+        },
+        getSnapshot: () => detailsExpanded,
+        toggle() {
+          detailsExpanded = !detailsExpanded
+          detailsEmit()
+        },
+        reset() {
+          if (!detailsExpanded) return
+          detailsExpanded = false
+          detailsEmit()
+        },
+      }
 
       return function TodayTokensModal() {
         const open = R.useSyncExternalStore(openStore.subscribe, openStore.getSnapshot)
         const snapshot = R.useSyncExternalStore(store.subscribe, store.getSnapshot)
+        const hoverIndex = R.useSyncExternalStore(hoverStore.subscribe, hoverStore.getSnapshot)
+        const expanded = R.useSyncExternalStore(detailsStore.subscribe, detailsStore.getSnapshot)
         const dialogRef = R.useRef(null)
-        const canvasRef = R.useRef(null)
+        const gaugeCanvasRef = R.useRef(null)
+        const chartCanvasRef = R.useRef(null)
+        const chartWidthRef = R.useRef(null)
         const drawRef = R.useRef(null)
+        const daysRef = R.useRef([])
         const titleId = 'dtt-modal-title'
 
         const ready = snapshot !== null && typeof snapshot === 'object' && snapshot.status === 'ready'
           && typeof snapshot.tokens === 'number' && Number.isFinite(snapshot.tokens)
+        // A snapshot counts as loaded only once the 7-day window arrived
+        // with it. An old host (or a degraded route) serves today's numbers
+        // without `days`; showing the dashboard then would brand the whole
+        // window as zero — the loading placeholder stands until a full
+        // body arrives.
+        const daysReady = Array.isArray(snapshot && snapshot.days)
+        const loaded = ready && daysReady
         const totals = ready
           ? {
             tokens: snapshot.tokens,
@@ -192,12 +401,21 @@ window.__ModuleLoader__.load({
           ? format.formatClock(snapshot.updatedAt)
           : '—'
 
-        const draw = () => {
-          const canvas = canvasRef.current
-          if (!open || !canvas || !canvas.getContext) return
+        // The chart rows: parsed, oldest → newest. A missing or degraded
+        // `days` array keeps the dashboard on its loading placeholder.
+        const days = ready && Array.isArray(snapshot.days) ? snapshot.days : []
+        daysRef.current = days
+        const todayKey = ready && typeof snapshot.date === 'string' ? snapshot.date : null
+        const totalTokens = days.reduce((sum, day) => sum + (day && typeof day.tokens === 'number' ? day.tokens : 0), 0)
+        const totalCalls = days.reduce((sum, day) => sum + (day && typeof day.calls === 'number' ? day.calls : 0), 0)
+        const weekAllZero = days.every((day) => !day || (day.tokens === 0 && day.calls === 0))
+
+        const drawGauge = () => {
+          const canvas = gaugeCanvasRef.current
+          if (!canvas || !canvas.getContext) return
           const doc = typeof document !== 'undefined' ? document : null
           if (!doc) return
-          const colors = themeColors(doc, gauge)
+          const colors = themeColors(doc, gauge, chart).gauge
           const ratio = (typeof canvas.clientWidth === 'number' && canvas.clientWidth > 0 ? canvas.clientWidth : GAUGE_SIZE) / GAUGE_SIZE
           const size = GAUGE_SIZE * (Number.isFinite(ratio) && ratio > 0 ? ratio : 1)
           const dpr = doc.defaultView && Number.isFinite(doc.defaultView.devicePixelRatio) ? doc.defaultView.devicePixelRatio : 1
@@ -209,6 +427,39 @@ window.__ModuleLoader__.load({
           gauge.drawGauge(ctx, size, rate, colors)
         }
 
+        const drawChartCanvas = () => {
+          const canvas = chartCanvasRef.current
+          if (!canvas || !canvas.getContext) return
+          const doc = typeof document !== 'undefined' ? document : null
+          if (!doc || !chart) return
+          const width = typeof canvas.clientWidth === 'number' && canvas.clientWidth > 0 ? canvas.clientWidth : CHART_DEFAULT_WIDTH
+          const height = typeof canvas.clientHeight === 'number' && canvas.clientHeight > 0 ? canvas.clientHeight : CHART_HEIGHT
+          const dpr = doc.defaultView && Number.isFinite(doc.defaultView.devicePixelRatio) ? doc.defaultView.devicePixelRatio : 1
+          canvas.width = Math.round(width * dpr)
+          canvas.height = Math.round(height * dpr)
+          const ctx = canvas.getContext('2d')
+          if (!ctx) return
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          const colors = themeColors(doc, gauge, chart).chart
+          const geometry = chart.layoutChart(width, height, daysRef.current)
+          chartWidthRef.current = width
+          chart.drawChart(ctx, geometry, daysRef.current, {
+            labels: {
+              left: (value) => format.formatCompact(value),
+              right: (value) => format.formatExact(value),
+              days: chartXLabels(daysRef.current, todayKey, t, format),
+            },
+            hoverIndex: hoverStore.getSnapshot(),
+            colors,
+          })
+        }
+
+        const draw = () => {
+          if (!open) return
+          drawGauge()
+          drawChartCanvas()
+        }
+
         // Keep the newest draw closure reachable for the observers without
         // re-wiring them on every render.
         R.useEffect(() => {
@@ -217,94 +468,45 @@ window.__ModuleLoader__.load({
 
         // Dialog lifecycle: focus, Esc/Tab, redraw observers — mounted once
         // per open/close cycle, never on polling re-renders. The wire-up
-        // paints the gauge once on open; the effect below redraws on data.
+        // paints once on open; the effect below redraws on data/hover.
         R.useEffect(() => {
           if (!open) return undefined
           const doc = typeof document !== 'undefined' ? document : null
           if (!doc) return undefined
-          return wireDialogLifecycle({
+          const cleanup = wireDialogLifecycle({
             dialog: dialogRef.current,
-            canvas: canvasRef.current,
+            canvases: [gaugeCanvasRef.current, chartCanvasRef.current].filter(Boolean),
             draw: () => {
               if (drawRef.current) drawRef.current()
             },
             onEscape: () => openStore.close(),
             doc,
           })
+          return () => {
+            cleanup()
+            // closing clears the transient states for the next open
+            hoverStore.reset()
+            detailsStore.reset()
+          }
         }, [open])
 
-        // Redraw when the data behind the ring changes (or on open).
+        // Redraw when the data behind the canvases changes, or when the
+        // hover highlight or the details toggle re-render the section.
+        // The snapshot itself rides the deps: any refresh (even one that
+        // leaves the success rate untouched, e.g. a history-day change)
+        // must repaint both canvases.
         R.useEffect(() => {
           if (!open) return undefined
           if (drawRef.current) drawRef.current()
           return undefined
-        }, [open, rate])
+        }, [open, snapshot, hoverIndex, expanded])
 
         // the whole surface is inert while closed — not even a wrapper
         if (!open) return null
 
         const close = () => openStore.close()
 
-        const hero = h('div', { className: 'dtt-hero dtt-rise dtt-d1' },
-          h('div', { className: 'dtt-section-label' }, t('sectionTokens')),
-          h('div', { className: 'dtt-hero-num' }, ready ? format.formatCompact(totals.tokens) : '—'),
-          h('div', { className: 'dtt-hero-exact' },
-            ready ? `${format.formatExact(totals.tokens)} ${t('tokensUnit')}` : `— ${t('tokensUnit')}`,
-          ),
-        )
-
-        const gaugeBlock = h('div', { className: 'dtt-gauge dtt-rise dtt-d2' },
-          h('canvas', {
-            className: 'dtt-gauge-canvas',
-            width: GAUGE_SIZE,
-            height: GAUGE_SIZE,
-            'aria-hidden': 'true',
-            ref: canvasRef,
-          }),
-          // the percentage is real DOM text so screen readers get it; the
-          //「成功率」label right below completes the reading
-          h('div', { className: 'dtt-gauge-center' }, rateText),
-          h('div', { className: 'dtt-gauge-label' }, t('successRate')),
-        )
-
-        const metric = (label, value, failure) => h('div', {
-          className: 'dtt-metric' + (failure ? ' dtt-metric-failure' : ''),
-        },
-        h('span', { className: 'dtt-metric-label' }, label),
-        h('strong', { className: 'dtt-metric-value' }, failure ? `× ${value}` : value),
-        )
-        const metrics = h('div', { className: 'dtt-metrics dtt-rise dtt-d3' },
-          metric(t('totalCalls'), ready ? format.formatExact(totals.calls) : '—'),
-          metric(t('successLabel'), ready ? format.formatExact(totals.success) : '—'),
-          metric(t('failureLabel'), ready ? format.formatExact(totals.failure) : '—', true),
-        )
-        // the counters ride under their own section label, always a sibling
-        // of the main area — never inside it
-        const callsSection = h('div', { className: 'dtt-calls-section' },
-          h('div', { className: 'dtt-section-label' }, t('sectionCalls')),
-          metrics,
-        )
-
-        const meta = h('div', { className: 'dtt-meta dtt-rise dtt-d5' },
-          ready && snapshot.stale ? h('span', { className: 'dtt-stale' }, t('stale')) : null,
-          h('span', { className: 'dtt-updated' }, ready ? t('updatedAt', { time: clock }) : '—'),
-        )
-
-        return h('div', {
-          className: 'dtt-overlay',
-          onClick: (event) => {
-            if (event && event.target === event.currentTarget) close() // only the backdrop itself
-          },
-        },
-        h('div', {
-          className: 'dtt-dialog dtt-rise dtt-d0',
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-labelledby': titleId,
-          tabIndex: -1,
-          ref: dialogRef,
-        },
-        h('header', { className: 'dtt-modal-head' },
+        const header = h('header', { className: 'dtt-modal-head' },
           h('div', { className: 'dtt-modal-heading' },
             h('div', { className: 'dtt-eyebrow' }, t('eyebrow', { d: ready && snapshot.date ? snapshot.date : '—' })),
             h('h2', { id: titleId, className: 'dtt-modal-title' }, t('modalTitle')),
@@ -336,22 +538,262 @@ window.__ModuleLoader__.load({
           h('path', { d: 'M13.5 2.5L2.5 13.5', vectorEffect: 'non-scaling-stroke' }),
           ),
           ),
+        )
+
+        const overlayProps = {
+          className: 'dtt-overlay',
+          onClick: (event) => {
+            if (event && event.target === event.currentTarget) close() // only the backdrop itself
+          },
+        }
+
+        // Loading placeholder: the header stays, the body becomes one
+        // centered spinner + text; nothing else renders.
+        if (!loaded) {
+          const loadingDialog = h('div', {
+            className: 'dtt-dialog dtt-rise dtt-d0',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-labelledby': titleId,
+            tabIndex: -1,
+            ref: dialogRef,
+          },
+          header,
+          h('div', { className: 'dtt-loading', role: 'status', 'aria-live': 'polite' },
+            h('span', { className: 'dtt-spinner', 'aria-hidden': 'true' }),
+            h('span', { className: 'dtt-loading-text' }, t('loading')),
+          ),
+          )
+          return h('div', overlayProps, loadingDialog)
+        }
+
+        const hero = h('div', { className: 'dtt-hero dtt-rise dtt-d1' },
+          h('div', { className: 'dtt-section-label' }, t('sectionTokens')),
+          h('div', { className: 'dtt-hero-num' }, format.formatCompact(totals.tokens)),
+          h('div', { className: 'dtt-hero-exact' }, `${format.formatExact(totals.tokens)} ${t('tokensUnit')}`),
+        )
+
+        const gaugeBlock = h('div', { className: 'dtt-gauge dtt-rise dtt-d2' },
+          h('canvas', {
+            className: 'dtt-gauge-canvas',
+            width: GAUGE_SIZE,
+            height: GAUGE_SIZE,
+            'aria-hidden': 'true',
+            ref: gaugeCanvasRef,
+          }),
+          // the percentage is real DOM text so screen readers get it; the
+          //「成功率」label right below completes the reading
+          h('div', { className: 'dtt-gauge-center' }, rateText),
+          h('div', { className: 'dtt-gauge-label' }, t('successRate')),
+        )
+
+        const metric = (label, value, failure) => h('div', {
+          className: 'dtt-metric' + (failure ? ' dtt-metric-failure' : ''),
+        },
+        h('span', { className: 'dtt-metric-label' }, label),
+        h('strong', { className: 'dtt-metric-value' }, failure ? `× ${value}` : value),
+        )
+        const metrics = h('div', { className: 'dtt-metrics dtt-rise dtt-d3' },
+          metric(t('totalCalls'), format.formatExact(totals.calls)),
+          metric(t('successLabel'), format.formatExact(totals.success)),
+          metric(t('failureLabel'), format.formatExact(totals.failure), true),
+        )
+        // the counters ride under their own section label, always a sibling
+        // of the main area — never inside it
+        const callsSection = h('div', { className: 'dtt-calls-section' },
+          h('div', { className: 'dtt-section-label' }, t('sectionCalls')),
+          metrics,
+        )
+
+        const weekTotalTitle = t('weekTotalTitle', {
+          e: format.formatExact(totalTokens),
+          c: format.formatExact(totalCalls),
+        })
+        const detailsButton = h('button', {
+          type: 'button',
+          className: 'dtt-details-btn',
+          'aria-expanded': expanded,
+          'aria-controls': DETAILS_ID,
+          onClick: () => detailsStore.toggle(),
+        },
+        h('span', null, expanded ? t('detailsHide') : t('detailsShow')),
+        h('svg', {
+          className: 'dtt-chevron' + (expanded ? ' dtt-chevron-open' : ''),
+          viewBox: '0 0 12 12',
+          width: 12,
+          height: 12,
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.5,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+          focusable: 'false',
+        },
+        h('path', { d: 'M2.5 4.5L6 8L9.5 4.5' }),
         ),
-        ready
-          ? h('div', { className: 'dtt-modal-main' }, hero, gaugeBlock)
-          : h('div', { className: 'dtt-modal-main' },
-            h('div', { className: 'dtt-section-label' }, t('sectionTokens')),
-            h('div', { className: 'dtt-empty' }, t('noData'))),
-        callsSection,
+        )
+
+        const chartPointer = (event) => {
+          try {
+            const target = event && typeof event === 'object' ? event.currentTarget : null
+            const width = targetWidthOf(target)
+            if (!(width > 0)) return
+            const x = pointerXOf(event, target)
+            if (x === null) return
+            const height = targetHeightOf(target) || CHART_HEIGHT
+            const geometry = chart.layoutChart(width, height, daysRef.current)
+            hoverStore.set(chart.hitTestDay(geometry, x))
+          } catch { /* hover is best effort */ }
+        }
+
+        // The hover tooltip: DOM text with the exact values, pinned inside
+        // the chart container (measured width clamps the card; without a
+        // measurement it rides the center) so it never spills off the chart.
+        const hoverDay = hoverIndex !== null && hoverIndex < days.length ? days[hoverIndex] : null
+        const chartChildren = [h('canvas', {
+          className: 'dtt-chart-canvas',
+          'aria-hidden': 'true',
+          ref: chartCanvasRef,
+        })]
+        if (hoverDay) {
+          const tooltipRow = (label, value, failure) => h('div', { className: 'dtt-tooltip-row' },
+            h('span', { className: 'dtt-tooltip-label' }, label),
+            h('span', { className: 'dtt-tooltip-value' + (failure ? ' dtt-tooltip-failure' : '') }, value),
+          )
+          const leftPx = tooltipLeftPx(hoverIndex, days.length, chartWidthRef.current)
+          chartChildren.push(h('div', {
+            className: 'dtt-tooltip',
+            style: { left: leftPx === null ? '50%' : `${leftPx}px` },
+          },
+          h('div', { className: 'dtt-tooltip-date' },
+            hoverDay.date === todayKey
+              ? t('todayDate', { d: format.formatMonthDay(hoverDay.date) })
+              : format.formatMonthDay(hoverDay.date),
+          ),
+          tooltipRow(t('colTokens'), format.formatExact(hoverDay.tokens)),
+          tooltipRow(t('colCalls'), format.formatExact(hoverDay.calls)),
+          tooltipRow(t('colSuccess'), format.formatExact(hoverDay.success)),
+          tooltipRow(t('colFailure'), format.formatExact(hoverDay.failure), true),
+          ))
+        }
+
+        const chartBlock = h('div', {
+          className: 'dtt-chart',
+          onPointerMove: chartPointer,
+          onPointerDown: chartPointer,
+          onPointerLeave: () => hoverStore.set(null),
+        },
+        ...chartChildren,
+        )
+
+        const legend = h('div', { className: 'dtt-legend' },
+          h('span', { className: 'dtt-legend-item' },
+            h('span', { className: 'dtt-legend-swatch', 'aria-hidden': 'true' }),
+            t('legendTokens'),
+          ),
+          h('span', { className: 'dtt-legend-item' },
+            h('span', { className: 'dtt-legend-line', 'aria-hidden': 'true' }),
+            t('legendCalls'),
+          ),
+        )
+
+        const weekSection = h('section', {
+          className: 'dtt-week dtt-rise dtt-d4',
+          'aria-label': weekTotalTitle,
+        },
+        h('div', { className: 'dtt-week-head' },
+          h('div', { className: 'dtt-week-heading' },
+            h('div', { className: 'dtt-section-label' }, t('weekTitle')),
+            h('div', {
+              className: 'dtt-week-total',
+              title: weekTotalTitle,
+              'aria-label': weekTotalTitle,
+            }, t('weekTotal', {
+              v: format.formatCompact(totalTokens),
+              c: format.formatExact(totalCalls),
+            })),
+          ),
+          detailsButton,
+        ),
+        legend,
+        weekAllZero
+          ? h('div', { className: 'dtt-empty-week' }, t('weekEmpty'))
+          : chartBlock,
+        )
+
+        // Details table: collapsed by default; expanded it lists the 7 days
+        // newest first and gives the chart's hidden canvas an accessible,
+        // exact-data equivalent.
+        const detailRows = [...days].reverse()
+        const dayLabel = (day) => (day.date === todayKey
+          ? t('todayDate', { d: format.formatMonthDay(day.date) })
+          : format.formatMonthDay(day.date))
+        const detailsSection = h('div', {
+          id: DETAILS_ID,
+          className: 'dtt-details' + (expanded ? '' : ' dtt-details-closed'),
+        },
+        expanded
+          ? h('div', { className: 'dtt-details-scroll' },
+            h('table', { className: 'dtt-table' },
+              h('thead', null, h('tr', null,
+                h('th', { scope: 'col' }, t('colDate')),
+                h('th', { scope: 'col', className: 'dtt-th-num' }, t('colTokens')),
+                h('th', { scope: 'col', className: 'dtt-th-num' }, t('colCalls')),
+                h('th', { scope: 'col', className: 'dtt-th-num' }, t('colSuccess')),
+                h('th', { scope: 'col', className: 'dtt-th-num' }, t('colFailure')),
+              )),
+              h('tbody', null, ...detailRows.map((day) => h('tr', { key: day.date },
+                h('td', { className: 'dtt-td-date' }, dayLabel(day)),
+                h('td', { className: 'dtt-td-num' }, format.formatExact(day.tokens)),
+                h('td', { className: 'dtt-td-num' }, format.formatExact(day.calls)),
+                h('td', { className: 'dtt-td-num' }, format.formatExact(day.success)),
+                h('td', { className: 'dtt-td-num dtt-td-failure' }, format.formatExact(day.failure)),
+              ))),
+            ),
+          )
+          : null,
+        )
+
+        const meta = h('div', { className: 'dtt-meta dtt-rise dtt-d5' },
+          ready && snapshot.stale ? h('span', { className: 'dtt-stale' }, t('stale')) : null,
+          h('span', { className: 'dtt-updated' }, ready ? t('updatedAt', { time: clock }) : '—'),
+        )
+
+        const dialog = h('div', {
+          className: 'dtt-dialog dtt-rise dtt-d0',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-labelledby': titleId,
+          tabIndex: -1,
+          ref: dialogRef,
+        },
+        header,
+        h('div', { className: 'dtt-today' },
+          h('div', { className: 'dtt-today-main' }, hero, callsSection),
+          gaugeBlock,
+        ),
+        h('hr', { className: 'dtt-divider' }),
+        weekSection,
+        detailsSection,
         h('footer', { className: 'dtt-modal-foot' },
           h('p', { className: 'dtt-scope' }, t('scope')),
           meta,
         ),
-        ),
         )
+        return h('div', overlayProps, dialog)
       }
     }
 
-    return { createModalComponent, wireDialogLifecycle, GAUGE_SIZE }
+    return {
+      createModalComponent,
+      wireDialogLifecycle,
+      createIndexStore,
+      chartXLabels,
+      tooltipLeftPx,
+      GAUGE_SIZE,
+      CHART_HEIGHT,
+      DETAILS_ID,
+    }
   },
 })

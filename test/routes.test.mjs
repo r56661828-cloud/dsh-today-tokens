@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { makeTodayRoute, TODAY_ROUTE_PATH } from '../host/routes.js'
 import { apply, resolveDshHome } from '../index.js'
 import { TodayTokensLedger } from '../host/store.js'
-import { localDateKey } from '../host/ledger.js'
+import { localDateKey, shiftDateKey } from '../host/ledger.js'
 
 // Track the real local day: a hardcoded calendar date here breaks every time
 // the day rolls over. The bucket and the expected route `date` must both use
@@ -53,7 +53,24 @@ test('GET as owner returns the today snapshot with tokens, calls (success+failur
   await route.handler({ method: 'GET' }, res, { principal: { kind: 'owner' } })
   assert.equal(res.statusCode, 200)
   assert.equal(res.headers['cache-control'], 'no-store')
-  assert.deepEqual(json(res), { ok: true, date: TODAY, tokens: 123, calls: 3, success: 2, failure: 1 })
+  const body = json(res)
+  assert.deepEqual(
+    { ok: body.ok, date: body.date, tokens: body.tokens, calls: body.calls, success: body.success, failure: body.failure },
+    { ok: true, date: TODAY, tokens: 123, calls: 3, success: 2, failure: 1 },
+  )
+  // the 7-day window rides along: oldest → newest, last equals today
+  assert.equal(body.days.length, 7)
+  assert.equal(body.days[6].date, TODAY)
+  assert.deepEqual(body.days[6], { date: TODAY, tokens: 123, calls: 3, success: 2, failure: 1 })
+  for (let index = 0; index < 6; index += 1) {
+    assert.deepEqual(body.days[index], {
+      date: shiftDateKey(TODAY, index - 6),
+      tokens: 0,
+      calls: 0,
+      success: 0,
+      failure: 0,
+    })
+  }
 })
 
 test('non-owner peers get 403', async () => {
@@ -170,8 +187,20 @@ test('apply wires the route, listens to session events and accumulates today tok
   for (let i = 0; i < 12; i += 1) t.mock.timers.tick(500)
   await pending
   assert.equal(res.statusCode, 200)
-  assert.deepEqual(json(res), {
+  const body = json(res)
+  assert.deepEqual(
+    { ok: body.ok, date: body.date, tokens: body.tokens, calls: body.calls, success: body.success, failure: body.failure },
+    {
     ok: true,
+    date: localDateKey(),
+    tokens: 170 + 5 + 30,
+    calls: 5 + 2,
+    success: 5,
+    failure: 2,
+    },
+  )
+  assert.equal(body.days.length, 7)
+  assert.deepEqual(body.days[6], {
     date: localDateKey(),
     tokens: 170 + 5 + 30,
     calls: 5 + 2,
@@ -245,12 +274,24 @@ test('apply backfills today from session logs and merges pending live events on 
   const res = fakeRes()
   await ctx.routes[0].handler({ method: 'GET' }, res, { principal: { kind: 'owner' } })
   assert.equal(res.statusCode, 200)
-  assert.deepEqual(json(res), {
+  const body = json(res)
+  assert.deepEqual(
+    { ok: body.ok, date: body.date, tokens: body.tokens, calls: body.calls, success: body.success, failure: body.failure },
+    {
     ok: true,
     date: todayKey,
     tokens: 500 + 30 + 11,
     calls: (1 + 1 + 1) + 1,
     success: (1 + 1 + 1),
+    failure: 1,
+    },
+  )
+  assert.equal(body.days.length, 7)
+  assert.deepEqual(body.days[6], {
+    date: todayKey,
+    tokens: 500 + 30 + 11,
+    calls: 4,
+    success: 3,
     failure: 1,
   })
 
@@ -260,6 +301,50 @@ test('apply backfills today from session logs and merges pending live events on 
   reloaded.load()
   assert.equal(reloaded.today(todayKey), 500 + 30 + 11)
   assert.deepEqual(reloaded.todayTotals(todayKey), { tokens: 500 + 30 + 11, success: 3, failure: 1 })
+})
+
+test('a failed boot backfill keeps the preloaded window instead of zeroing it', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'dsh-today-tokens-failed-backfill-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+
+  // preload the ledger with a full window of old (biased but real) values
+  const now = new Date()
+  const todayKey = localDateKey(now)
+  const dir = join(home, 'dsh-today-tokens')
+  mkdirSync(dir, { recursive: true })
+  const preloaded = {}
+  for (let index = 0; index < 7; index += 1) {
+    preloaded[shiftDateKey(todayKey, -index)] = { tokens: 100 + index, success: index + 1, failure: 1 }
+  }
+  writeFileSync(join(dir, 'ledger.json'), JSON.stringify({ version: 3, days: preloaded }))
+
+  // the listing fails: backfillRange soft-fails, the old buckets must stand
+  const ctx = fakeCtx({
+    sessionController: { list: async () => { throw new Error('list boom') } },
+    sessionQuery: { readSession: async () => ({ events: [] }) },
+  })
+  const savedEnv = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    await apply(ctx)
+  } finally {
+    if (savedEnv === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = savedEnv
+  }
+
+  const res = fakeRes()
+  await ctx.routes[0].handler({ method: 'GET' }, res, { principal: { kind: 'owner' } })
+  assert.equal(res.statusCode, 200)
+  const body = json(res)
+  assert.deepEqual(
+    { ok: body.ok, date: body.date, tokens: body.tokens, calls: body.calls, success: body.success, failure: body.failure },
+    { ok: true, date: todayKey, tokens: 100, calls: 2, success: 1, failure: 1 },
+  )
+  assert.equal(body.days.length, 7)
+  assert.deepEqual(body.days[6], { date: todayKey, tokens: 100, calls: 2, success: 1, failure: 1 })
+  assert.deepEqual(body.days[0], { date: shiftDateKey(todayKey, -6), tokens: 106, calls: 8, success: 7, failure: 1 })
+
+  ctx.effects.forEach((effect) => effect.dispose())
 })
 
 test('apply without the backfill services still records live events after retries exhaust', async (t) => {
@@ -285,7 +370,12 @@ test('apply without the backfill services still records live events after retrie
   for (let i = 0; i < 12; i += 1) t.mock.timers.tick(500)
   await pending
   assert.equal(res.statusCode, 200)
-  assert.deepEqual(json(res), { ok: true, date: localDateKey(), tokens: 42, calls: 1, success: 1, failure: 0 })
+  const body = json(res)
+  assert.deepEqual(
+    { ok: body.ok, date: body.date, tokens: body.tokens, calls: body.calls, success: body.success, failure: body.failure },
+    { ok: true, date: localDateKey(), tokens: 42, calls: 1, success: 1, failure: 0 },
+  )
+  assert.equal(body.days.length, 7)
 
   ctx.effects.forEach((effect) => effect.dispose())
 })

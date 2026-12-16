@@ -13,8 +13,8 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { backfillToday } from './host/backfill.js'
-import { eventTotals, localDateKey } from './host/ledger.js'
+import { backfillRange } from './host/backfill.js'
+import { eventTotals, localDateKey, shiftDateKey } from './host/ledger.js'
 import { makeTodayRoute } from './host/routes.js'
 import { TodayTokensLedger } from './host/store.js'
 
@@ -152,30 +152,31 @@ export function apply(ctx) {
         }
         return
       }
-      // The day is pinned when the backfill starts: completing after
-      // midnight must not overwrite the new day with yesterday's total.
+      // The window is pinned when the backfill starts: completing after
+      // midnight must not overwrite the new day with yesterday's totals.
       const todayKey = localDateKey()
-      void backfillToday({
+      const fromKey = shiftDateKey(todayKey, -6)
+      void backfillRange({
         controller,
         query,
-        todayKey,
+        fromKey,
+        toKey: todayKey,
         signal,
         concurrency: BACKFILL_CONCURRENCY,
         log: (...parts) => console.warn(TAG, ...parts),
       })
         .then((result) => {
           finish({
-            ok: true,
-            tokens: result.tokens,
-            success: result.success,
-            failure: result.failure,
+            ok: result.ok === true,
+            fromKey,
+            toKey: todayKey,
+            days: result.days,
             maxSeqBySession: result.maxSeqBySession,
-            dateKey: todayKey,
           })
         })
         .catch((error) => {
           if (!signal.aborted) console.warn(TAG, 'backfill failed', error)
-          finish({ ok: false, dateKey: todayKey })
+          finish({ ok: false })
         })
     }
 

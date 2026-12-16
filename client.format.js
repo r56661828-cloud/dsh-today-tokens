@@ -85,6 +85,27 @@ window.__ModuleLoader__.load({
       return `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`
     }
 
-    return { formatCompact, formatMilli, formatExact, formatClock }
+    /**
+     * The `MM-DD` label of a `YYYY-MM-DD` calendar key.
+     *
+     * The key is split textually — `new Date('YYYY-MM-DD')` parses as UTC and
+     * can shift a day across time zones, so it is never used here. Unusable
+     * values render as the em dash placeholder.
+     * @param dateKey - `YYYY-MM-DD` bucket, or anything.
+     */
+    function formatMonthDay(dateKey) {
+      if (typeof dateKey !== 'string') return '—'
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey)
+      if (match === null) return '—'
+      const month = Number(match[2])
+      const day = Number(match[3])
+      if (!(month >= 1 && month <= 12) || !(day >= 1 && day <= 31)) return '—'
+      // impossible calendar dates (e.g. 2026-02-30) are degraded too
+      const check = new Date(Date.UTC(Number(match[1]), month - 1, day))
+      if (check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return '—'
+      return `${match[2]}-${match[3]}`
+    }
+
+    return { formatCompact, formatMilli, formatExact, formatClock, formatMonthDay }
   },
 })
