@@ -39,6 +39,9 @@ window.__ModuleLoader__.load({
     /** Gap between the pointer and the tooltip's near edge, in CSS pixels. */
     const TOOLTIP_GAP = 12
 
+    /** Safety margin between the tooltip and the visible dialog top edge. */
+    const TOOLTIP_DIALOG_MARGIN = 4
+
     /**
      * A tiny external store for one nullable index (the hovered chart day),
      * shaped like the open store so the modal's render can ride
@@ -351,12 +354,15 @@ window.__ModuleLoader__.load({
      * The tooltip's placement around the pointer inside the chart container:
      * at the pointer's upper right by default (bottom edge `gap` px above
      * the pointer), flipped to its upper left when the right side would
-     * overflow. Both axes clamp so the card never leaves the container —
-     * a pointer too close to the top pins the card to the top edge (it
+     * overflow. Horizontally the card stays clamped inside the container;
+     * vertically it clamps to `[minTop, max(0, containerHeight - height)]`
+     * — a pointer too close to the top pins the card to the floor (it
      * never flips below the pointer), a container smaller than the card
-     * clamps to 0. A missing pointer y degrades to vertical centering; an
-     * unusable pointer x or container size gives `null` — the caller has
-     * nothing to anchor to.
+     * clamps to 0, and a negative `minTop` (the visible dialog top
+     * relative to the chart) lets the card rise past the chart into the
+     * dialog's summary/legend area. A missing pointer y degrades to
+     * vertical centering; an unusable pointer x or container size gives
+     * `null` — the caller has nothing to anchor to.
      * @param pointerX - pointer x inside the container, in CSS pixels.
      * @param pointerY - pointer y inside the container, or null.
      * @param tooltipWidth - the card's measured width (fallback when unusable).
@@ -364,10 +370,13 @@ window.__ModuleLoader__.load({
      * @param containerWidth - the `.dtt-chart` container's CSS width.
      * @param containerHeight - the `.dtt-chart` container's CSS height.
      * @param gap - pointer-to-card gap in CSS pixels (default `TOOLTIP_GAP`).
+     * @param minTop - the lowest top the card may take relative to the
+     *   container (`<= 0`; only a finite non-positive value counts, a
+     *   positive/NaN/non-numeric one falls back to 0). Default 0.
      * @returns `{ side: 'right' | 'left', left, top }` in whole CSS pixels,
      *   or `null` without a usable anchor.
      */
-    function tooltipPlacement(pointerX, pointerY, tooltipWidth, tooltipHeight, containerWidth, containerHeight, gap) {
+    function tooltipPlacement(pointerX, pointerY, tooltipWidth, tooltipHeight, containerWidth, containerHeight, gap, minTop) {
       if (typeof pointerX !== 'number' || !Number.isFinite(pointerX)) return null
       const width = typeof tooltipWidth === 'number' && Number.isFinite(tooltipWidth) && tooltipWidth > 0
         ? tooltipWidth
@@ -378,6 +387,7 @@ window.__ModuleLoader__.load({
       if (typeof containerWidth !== 'number' || !Number.isFinite(containerWidth) || containerWidth <= 0) return null
       if (typeof containerHeight !== 'number' || !Number.isFinite(containerHeight) || containerHeight <= 0) return null
       const gapPx = typeof gap === 'number' && Number.isFinite(gap) && gap >= 0 ? gap : TOOLTIP_GAP
+      const floorTop = typeof minTop === 'number' && Number.isFinite(minTop) && minTop <= 0 ? minTop : 0
 
       const maxLeft = Math.max(0, containerWidth - width)
       const fitsRight = pointerX + gapPx + width <= containerWidth
@@ -389,7 +399,35 @@ window.__ModuleLoader__.load({
       const top = typeof pointerY === 'number' && Number.isFinite(pointerY)
         ? pointerY - height - gapPx
         : (containerHeight - height) / 2
-      return { side, left: Math.round(Math.min(maxLeft, Math.max(0, left))), top: Math.round(Math.min(maxTop, Math.max(0, top))) }
+      return { side, left: Math.round(Math.min(maxLeft, Math.max(0, left))), top: Math.round(Math.min(maxTop, Math.max(floorTop, top))) }
+    }
+
+    /**
+     * The lowest top the tooltip may take, relative to the `.dtt-chart`
+     * container: the visible `.dtt-dialog` top edge (plus a 4px safety
+     * margin) above the chart's own top, so the card may rise past the
+     * chart into the dialog's summary/legend area but never past the
+     * dialog itself. Whenever real layout is unavailable (tests, or a
+     * chart/dialog that cannot be measured) the floor stays 0 and the
+     * card keeps clamped inside the chart.
+     * @param chart - the `.dtt-chart` container element (or null).
+     * @param dialog - the `.dtt-dialog` element (or null).
+     * @returns the minimum top in CSS pixels, `<= 0`.
+     */
+    function tooltipMinTop(chart, dialog) {
+      try {
+        if (!chart || !dialog) return 0
+        if (typeof chart.getBoundingClientRect !== 'function' || typeof dialog.getBoundingClientRect !== 'function') return 0
+        const chartRect = chart.getBoundingClientRect()
+        const dialogRect = dialog.getBoundingClientRect()
+        if (!chartRect || !dialogRect
+          || typeof chartRect.top !== 'number' || !Number.isFinite(chartRect.top)
+          || typeof dialogRect.top !== 'number' || !Number.isFinite(dialogRect.top)) return 0
+        const clientTop = typeof dialog.clientTop === 'number' && Number.isFinite(dialog.clientTop) ? dialog.clientTop : 0
+        return Math.min(0, dialogRect.top + clientTop + TOOLTIP_DIALOG_MARGIN - chartRect.top)
+      } catch {
+        return 0
+      }
     }
 
     /**
@@ -415,10 +453,10 @@ window.__ModuleLoader__.load({
       // the dialog closes.
       const hoverStore = createIndexStore()
       // The last pointer position over the chart (chart-local coordinates
-      // plus the measured container size), kept outside React so 60 Hz
-      // pointer moves never re-render the whole dialog; cleared on leave
-      // and on close.
-      const pointerState = { x: null, y: null, width: null, height: null }
+      // plus the measured container size and the vertical floor taken from
+      // the visible dialog top), kept outside React so 60 Hz pointer moves
+      // never re-render the whole dialog; cleared on leave and on close.
+      const pointerState = { x: null, y: null, width: null, height: null, minTop: null }
       const detailsListeners = new Set()
       let detailsExpanded = false
       const detailsEmit = () => {
@@ -457,6 +495,7 @@ window.__ModuleLoader__.load({
         const chartCanvasRef = R.useRef(null)
         const chartWidthRef = R.useRef(null)
         const tooltipRef = R.useRef(null)
+        const chartBlockRef = R.useRef(null)
         const drawRef = R.useRef(null)
         const daysRef = R.useRef([])
         const titleId = 'dtt-modal-title'
@@ -560,6 +599,9 @@ window.__ModuleLoader__.load({
             pointerState.width,
             pointerState.height,
             TOOLTIP_GAP,
+            // re-read from the live DOM: scrolling or resizing the open
+            // dialog moves the floor with it
+            tooltipMinTop(chartBlockRef.current, dialogRef.current),
           )
           if (!placement) return
           el.style.left = `${placement.left}px`
@@ -594,7 +636,7 @@ window.__ModuleLoader__.load({
             // closing clears the transient states for the next open
             hoverStore.reset()
             detailsStore.reset()
-            pointerState.x = pointerState.y = pointerState.width = pointerState.height = null
+            pointerState.x = pointerState.y = pointerState.width = pointerState.height = pointerState.minTop = null
           }
         }, [open])
 
@@ -755,6 +797,9 @@ window.__ModuleLoader__.load({
             pointerState.y = y
             pointerState.width = width
             pointerState.height = height
+            // how far the card may rise past the chart: the visible
+            // dialog's top edge relative to this chart container
+            pointerState.minTop = tooltipMinTop(target, dialogRef.current)
             const geometry = chart.layoutChart(width, height, daysRef.current)
             hoverStore.set(chart.hitTestDay(geometry, x))
             // the already-mounted card follows the pointer in place; a
@@ -765,11 +810,13 @@ window.__ModuleLoader__.load({
 
         // The hover tooltip: DOM text with the exact values, riding the
         // pointer (at its upper right, flipped to the upper left when the
-        // right side would overflow) and clamped inside the chart container
-        // so it never spills off the chart or out of the dialog. The inline
-        // style is computed from the pointer state at render time; moves
-        // within one slot follow the pointer imperatively through
-        // `placeTooltip` without a re-render.
+        // right side would overflow). Horizontally it stays clamped inside
+        // the chart container; vertically it may rise past the chart into
+        // the dialog's summary/legend area, floored by the visible dialog
+        // top so it never spills out of the dialog. The inline style is
+        // computed from the pointer state at render time; moves within one
+        // slot follow the pointer imperatively through `placeTooltip`
+        // without a re-render.
         const hoverDay = hoverIndex !== null && hoverIndex < days.length ? days[hoverIndex] : null
         const chartChildren = [h('canvas', {
           className: 'dtt-chart-canvas',
@@ -790,6 +837,7 @@ window.__ModuleLoader__.load({
             pointerState.width,
             pointerState.height,
             TOOLTIP_GAP,
+            pointerState.minTop,
           )
           chartChildren.push(h('div', {
             className: 'dtt-tooltip',
@@ -812,10 +860,11 @@ window.__ModuleLoader__.load({
 
         const chartBlock = h('div', {
           className: 'dtt-chart',
+          ref: chartBlockRef,
           onPointerMove: chartPointer,
           onPointerDown: chartPointer,
           onPointerLeave: () => {
-            pointerState.x = pointerState.y = pointerState.width = pointerState.height = null
+            pointerState.x = pointerState.y = pointerState.width = pointerState.height = pointerState.minTop = null
             hoverStore.set(null)
           },
         },
@@ -926,6 +975,7 @@ window.__ModuleLoader__.load({
       createIndexStore,
       chartXLabels,
       tooltipPlacement,
+      tooltipMinTop,
       TOOLTIP_GAP,
       GAUGE_SIZE,
       CHART_HEIGHT,

@@ -1553,4 +1553,44 @@ test('modal: tooltipPlacement follows the pointer, flips sides and clamps inside
   assert.deepEqual(tooltipPlacement(100, 250, 150, 110, 320, 180, 0), { side: 'right', left: 100, top: 70 })
   // a bad gap (negative/non-finite) falls back to the default 12
   assert.deepEqual(tooltipPlacement(100, 250, 150, 110, 320, 180, -5), { side: 'right', left: 112, top: 70 })
+
+  // A negative minTop (the visible dialog's top edge relative to the
+  // chart) raises the vertical floor: the card may rise past the chart
+  // container into the dialog's summary/legend area. Real measurements:
+  // chart 560×180, card 125×106, gap 12, pointer (200, 28) → left 212,
+  // top = 28 - 106 - 12 = -90, above the chart but inside the dialog
+  assert.deepEqual(tooltipPlacement(200, 28, 125, 106, 560, 180, 12, -90), { side: 'right', left: 212, top: -90 })
+  // a top below the floor clamps to the dialog edge, not the chart top
+  assert.deepEqual(tooltipPlacement(200, 28, 125, 106, 560, 180, 12, -40), { side: 'right', left: 212, top: -40 })
+  // the horizontal flip composes with the raised floor
+  assert.deepEqual(tooltipPlacement(500, 28, 125, 106, 560, 180, 12, -90), { side: 'left', left: 363, top: -90 })
+  // minTop=0 keeps the chart-clamped behaviour (the virtual-test default)
+  assert.deepEqual(tooltipPlacement(100, 150, 150, 110, 320, 180, 12, 0), { side: 'right', left: 112, top: 28 })
+  // a positive/NaN/non-numeric minTop is ignored (falls back to 0)
+  for (const badFloor of [50, NaN, Infinity, 'x', null]) {
+    assert.deepEqual(tooltipPlacement(100, 150, 150, 110, 320, 180, 12, badFloor), { side: 'right', left: 112, top: 28 })
+  }
+  // the vertical-centering degrade rides the same floor
+  assert.deepEqual(tooltipPlacement(100, NaN, 150, 110, 320, 180, 12, -30), { side: 'right', left: 112, top: 35 })
+})
+
+test('modal: tooltipMinTop reads the visible dialog top above the chart, 0 without layout', async () => {
+  const { tooltipMinTop } = harness.mods.get('client.modal.js').exports
+  const rect = (top) => ({ getBoundingClientRect: () => ({ top }) })
+  // dialog top + border (clientTop) + 4px safety margin above the chart
+  // top: a negative floor letting the card rise into the dialog area
+  assert.equal(tooltipMinTop(rect(200), { ...rect(50), clientTop: 1 }), -145)
+  // no border: the dialog top + 4px margin alone
+  assert.equal(tooltipMinTop(rect(200), rect(50)), -146)
+  // a dialog at or below the chart never lowers the floor past 0
+  assert.equal(tooltipMinTop(rect(200), rect(200)), 0)
+  assert.equal(tooltipMinTop(rect(200), rect(300)), 0)
+  // without real layout (tests, closed dialog) the floor stays 0
+  assert.equal(tooltipMinTop(null, rect(50)), 0)
+  assert.equal(tooltipMinTop(rect(200), null), 0)
+  assert.equal(tooltipMinTop({}, rect(50)), 0)
+  assert.equal(tooltipMinTop(rect(200), {}), 0)
+  // a rect that throws or lacks a usable top degrades to 0
+  assert.equal(tooltipMinTop({ getBoundingClientRect: () => { throw new Error('boom') } }, rect(50)), 0)
+  assert.equal(tooltipMinTop(rect(200), { getBoundingClientRect: () => ({}) }), 0)
 })

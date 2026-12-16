@@ -121,8 +121,9 @@ window.__ModuleLoader__.load({
       '.dtt-chart-canvas{display:block;width:100%;height:180px;}',
       // The tooltip is placed entirely by the inline left/top style that
       // follows the pointer (at its upper right, flipped to the upper left
-      // when crowded), clamped inside this relative container by the
-      // placement math.
+      // when crowded). Horizontally it is clamped inside this relative
+      // container; vertically it may rise above the chart into the
+      // dialog's summary/legend area, floored by the visible dialog top.
       '.dtt-tooltip{position:absolute;z-index:1;',
       'box-sizing:border-box;max-width:calc(100% - 8px);pointer-events:none;white-space:nowrap;',
       'border-radius:var(--dsw-radius-md,8px);padding:8px 10px;display:flex;flex-direction:column;gap:2px;',
