@@ -344,7 +344,12 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-spinner\{[^}]*corner-shape:round/)
   assert.match(CSS, /\.dtt-tooltip\{[^}]*pointer-events:none/)
   assert.match(CSS, /\.dtt-tooltip\{[^}]*position:absolute/)
-  assert.match(CSS, /\.dtt-tooltip\{[^}]*top:6px;/)
+  assert.match(CSS, /\.dtt-tooltip\{[^}]*z-index:1/)
+  // the card is placed by the inline left/top style that follows the
+  // pointer: the stylesheet must not pin a top edge or re-center it
+  // behind that inline style
+  assert.doesNotMatch(CSS, /\.dtt-tooltip\{[^}]*top:/)
+  assert.doesNotMatch(CSS, /\.dtt-tooltip\{[^}]*transform:/)
   assert.match(CSS, /\.dtt-table\{[^}]*min-width:380px/)
   assert.match(CSS, /\.dtt-chart-canvas\{[^}]*width:100%;height:180px/)
   assert.match(CSS, /\.dtt-legend-swatch\{[^}]*background:var\(--dsw-alias-state-business-primary/)
@@ -1005,8 +1010,12 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   const hovered = Modal()
   const tooltip = findTag(hovered, 'div').find((node) => node.props.className === 'dtt-tooltip')
   assert.ok(tooltip, 'tooltip renders while hovering')
-  // no measured chart width in the fake tree: the card rides the center
-  assert.equal(tooltip.props.style.left, '50%')
+  // the card follows the pointer. The tooltip is not mounted yet (fake
+  // React), so the conservative fallback size (150×110) drives the
+  // placement: 252.57 + 12 + 150 overflows the 320px container → the
+  // card flips to the pointer's left; this event has no pointer y, so
+  // the card rides vertically centered
+  assert.deepEqual(tooltip.props.style, { left: '91px', top: '35px' })
   const tooltipText = []
   const walkTooltip = (node) => {
     if (!node || typeof node !== 'object') return
@@ -1025,6 +1034,8 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   chartBlock.props.onPointerDown({ offsetX: slotCenterOf(1), currentTarget: target })
   const day1 = Modal()
   const tooltip1 = findTag(day1, 'div').find((node) => node.props.className === 'dtt-tooltip')
+  // 98.29 + 12 + 150 fits inside 320px: the card stays on the right
+  assert.deepEqual(tooltip1.props.style, { left: '110px', top: '35px' })
   const text1 = []
   walkTooltipNode(tooltip1)
   function walkTooltipNode(node) {
@@ -1034,6 +1045,36 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   }
   assert.match(text1.join('|'), /12-10/)
   assert.doesNotMatch(text1.join('|'), /今天/)
+
+  // moving inside the same date slot keeps following the pointer — the
+  // position updates even though the hovered day (and content) does not
+  const tooltipTextOf = (tree) => {
+    const node = findTag(tree, 'div').find((item) => item.props.className === 'dtt-tooltip')
+    const text = []
+    const walk = (item) => {
+      if (!item || typeof item !== 'object') return
+      if (typeof item.children[0] === 'string' && typeof item.tag === 'string') text.push(item.children.join(''))
+      for (const child of item.children || []) walk(child)
+    }
+    walk(node)
+    return { node, text: text.join('|') }
+  }
+  // x=150 and x=155 both hit day 3 (12-12): the card rides the pointer
+  chartBlock.props.onPointerMove({ offsetX: 150, currentTarget: target })
+  const same1 = tooltipTextOf(Modal())
+  assert.match(same1.text, /12-12/)
+  assert.deepEqual(same1.node.props.style, { left: '162px', top: '35px' })
+  chartBlock.props.onPointerMove({ offsetX: 155, offsetY: 120, currentTarget: target })
+  const same2 = tooltipTextOf(Modal())
+  assert.equal(same2.text, same1.text) // content untouched within the slot
+  // y=120 is too high in the container: 120 - 110 - 12 < 0 → pinned to 0
+  assert.deepEqual(same2.node.props.style, { left: '167px', top: '0px' })
+  // the pointer y drives the top edge: the card's bottom edge rides
+  // exactly gap px above the pointer (175 - 110 - 12 = 53)
+  chartBlock.props.onPointerMove({ offsetX: 150, offsetY: 175, currentTarget: target })
+  const above = tooltipTextOf(Modal())
+  assert.equal(above.text, same1.text)
+  assert.deepEqual(above.node.props.style, { left: '162px', top: '53px' })
 
   // leaving the chart hides the tooltip
   chartBlock.props.onPointerLeave()
@@ -1456,20 +1497,60 @@ test('modal: chartXLabels marks only the last day when it is the snapshot date',
   }
 })
 
-test('modal: tooltipLeftPx clamps the card inside the measured chart width', async () => {
-  const { tooltipLeftPx } = harness.mods.get('client.modal.js').exports
-  // 320px wide chart: slots run over 320-52-52=216px, a day is 30.857px
-  assert.equal(tooltipLeftPx(3, 7, 320), 160) // center slot: exact
-  assert.equal(tooltipLeftPx(0, 7, 320), 100) // first slot's center clamps to the half-width
-  assert.equal(tooltipLeftPx(6, 7, 320), 220) // last slot's center clamps to width - half-width
-  // one decimal, no fraction noise
-  assert.equal(Number.isInteger(tooltipLeftPx(2, 7, 320)), true)
-  // no measurement → null (the caller centers the card instead)
-  for (const bad of [null, undefined, 0, -10, NaN, '320']) {
-    assert.equal(tooltipLeftPx(3, 7, bad), null)
+test('modal: tooltipPlacement follows the pointer, flips sides and clamps inside the container', async () => {
+  const modalExports = harness.mods.get('client.modal.js').exports
+  const { tooltipPlacement } = modalExports
+  assert.equal(modalExports.TOOLTIP_GAP, 12)
+
+  // fits on the right: the card's left edge is the pointer + the gap, and
+  // the card sits ABOVE the pointer with its bottom edge `gap` px above it
+  // (y=150 → top = 150 - 110 - 12 = 28)
+  assert.deepEqual(tooltipPlacement(100, 150, 150, 110, 320, 180), { side: 'right', left: 112, top: 28 })
+  // exactly at the container's right edge still counts as fitting
+  assert.deepEqual(tooltipPlacement(158, 150, 150, 110, 320, 180), { side: 'right', left: 170, top: 28 })
+  // one pixel further: the card flips to the pointer's left (clamped at
+  // the container edge here)
+  assert.deepEqual(tooltipPlacement(159, 150, 150, 110, 320, 180), { side: 'left', left: 0, top: 28 })
+  // flipping with room to spare keeps the gap on the left
+  assert.deepEqual(tooltipPlacement(250, 150, 150, 110, 320, 180), { side: 'left', left: 88, top: 28 })
+
+  // vertical follow: the bottom edge rides gap px above the pointer and
+  // never flips below it — a pointer too close to the top pins the card
+  // to the container's top edge (y=90 → 90-122 < 0 → 0)
+  assert.deepEqual(tooltipPlacement(100, 5, 150, 110, 320, 180), { side: 'right', left: 112, top: 0 })
+  assert.deepEqual(tooltipPlacement(100, 175, 150, 110, 320, 180), { side: 'right', left: 112, top: 53 })
+  // exact geometry without clamping: bottom edge = pointer - gap
+  assert.deepEqual(tooltipPlacement(100, 300, 150, 110, 320, 400), { side: 'right', left: 112, top: 178 })
+  // the bottom clamp still bounds the card inside the container
+  assert.deepEqual(tooltipPlacement(100, 200, 150, 110, 320, 180), { side: 'right', left: 112, top: 70 })
+  // a pointer x left of the container just follows the normal clamp
+  assert.deepEqual(tooltipPlacement(-5, 150, 150, 110, 320, 180), { side: 'right', left: 7, top: 28 })
+
+  // a container narrower than the card clamps both sides to 0
+  assert.deepEqual(tooltipPlacement(50, 150, 150, 110, 100, 180), { side: 'left', left: 0, top: 28 })
+  // a container shorter than the card clamps the top to 0
+  assert.deepEqual(tooltipPlacement(100, 30, 150, 110, 320, 60), { side: 'right', left: 112, top: 0 })
+
+  // an unmeasurable card rides the conservative fallback size (150×110)
+  assert.deepEqual(tooltipPlacement(100, 250, null, null, 320, 180), { side: 'right', left: 112, top: 70 })
+  assert.deepEqual(tooltipPlacement(100, 250, 150, NaN, 320, 180), { side: 'right', left: 112, top: 70 })
+
+  // a pointer without a usable x gives nothing to anchor the card to
+  for (const badX of [null, undefined, NaN, Infinity, -Infinity, '100']) {
+    assert.equal(tooltipPlacement(badX, 90, 150, 110, 320, 180), null)
   }
-  // a bad count falls back to 7 slots
-  assert.equal(tooltipLeftPx(3, 'x', 320), 160)
-  // a bad hover index degrades to the first slot's clamped position
-  assert.equal(tooltipLeftPx(null, 7, 320), 100)
+  // a pointer without a usable y degrades to vertical centering
+  assert.deepEqual(tooltipPlacement(100, NaN, 150, 110, 320, 180), { side: 'right', left: 112, top: 35 })
+  // an unmeasurable container gives no placement either
+  for (const badContainer of [null, undefined, 0, -320, NaN, '320']) {
+    assert.equal(tooltipPlacement(100, 90, 150, 110, badContainer, 180), null)
+  }
+  assert.equal(tooltipPlacement(100, 90, 150, 110, 320, NaN), null)
+
+  // fractional inputs round to whole CSS pixels
+  assert.deepEqual(tooltipPlacement(100.4, 190.4, 150, 110, 320, 180), { side: 'right', left: 112, top: 68 })
+  // the gap is customizable; zero keeps the card flush against the pointer
+  assert.deepEqual(tooltipPlacement(100, 250, 150, 110, 320, 180, 0), { side: 'right', left: 100, top: 70 })
+  // a bad gap (negative/non-finite) falls back to the default 12
+  assert.deepEqual(tooltipPlacement(100, 250, 150, 110, 320, 180, -5), { side: 'right', left: 112, top: 70 })
 })
