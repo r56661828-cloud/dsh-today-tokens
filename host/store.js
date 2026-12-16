@@ -1,12 +1,14 @@
 /**
  * The durable host-side ledger for today's tokens.
  *
- * One file per profile: `<dshHome>/dsh-today-tokens/ledger.json`. Writes are
- * debounced and atomic (temp file + rename), every IO error is a `warn` —
- * a broken disk must never break a live session. While the boot backfill
- * runs, live events are queued and merged once the backfill settles, so the
- * recomputed day bucket can overwrite the stale persisted one without
- * losing anything.
+ * One file per profile: `<dshHome>/dsh-today-tokens/ledger.json`. The ledger
+ * is a rebuildable projection of the host's session logs: per-session
+ * partitions in memory and on disk (v4), with `days` derived as their sum.
+ * Boot reconcile is incremental except for a fresh/corrupt install or a
+ * pre-v4 migration, which rebuild in full. Live events are queued while a
+ * pass runs and merged afterwards with per-snapshot sequence dedupe. Writes
+ * are debounced and atomic (temp file + rename), and every IO error is a
+ * `warn` — a broken disk must never break a live session.
  * @module dsh-today-tokens/host/store
  */
 
@@ -14,18 +16,23 @@ import { mkdirSync, renameSync, readFileSync, unlinkSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 
 import {
-  deserializeLedger,
-  MAX_LEDGER_DAYS,
+  adoptSessionMap,
+  applyLiveUsage,
+  applyPendingEvents,
+  emptyLedger,
   localDateKey,
+  parseLedgerDocument,
   pruneLedger,
-  recordUsage,
   recentDays,
-  replaceUsage,
+  RECENT_DAYS,
+  replaceSessionPartition,
   serializeLedger,
-  todayTokens,
   todayTotals,
-  shiftDateKey,
+  todayTokens,
+  updateSessionMeta,
+  windowBounds,
 } from './ledger.js'
+import { reconcilePass } from './reconcile.js'
 
 const TAG = '[dsh-today-tokens]'
 
@@ -35,107 +42,546 @@ const DEFAULT_FLUSH_DEBOUNCE_MS = 2000
 /** Safety valve: `whenReady` resolves on its own after this long. */
 const DEFAULT_READY_TIMEOUT_MS = 30000
 
+/** Default first delay before retrying failed reconcile sessions. */
+const DEFAULT_RETRY_DELAY_MS = 1000
+
+/** Default finite number of background retries. */
+const DEFAULT_MAX_RETRIES = 3
+
+/** Default exponential backoff factor. */
+const DEFAULT_RETRY_BACKOFF = 2
+
+/** Default concurrent session reads per pass. */
+const DEFAULT_CONCURRENCY = 3
+
+/** A soft-empty pass result (also used after local failures). */
+function emptyPassResult(extra = {}) {
+  return {
+    ok: false,
+    unavailable: false,
+    aborted: false,
+    listingFailed: false,
+    fromKey: null,
+    toKey: null,
+    sessions: {},
+    metadata: {},
+    skipped: [],
+    failures: [],
+    ...extra,
+  }
+}
+
+/** Map successful snapshots to their adopted maxSeq for pending dedupe. */
+function adoptedMapOf(sessions) {
+  const adopted = {}
+  if (sessions !== null && typeof sessions === 'object') {
+    for (const id of Object.keys(sessions)) {
+      const entry = sessions[id]
+      adopted[id] = entry !== null && typeof entry === 'object'
+        && typeof entry.maxSeq === 'number' && Number.isFinite(entry.maxSeq)
+        ? entry.maxSeq
+        : null
+    }
+  }
+  return adopted
+}
+
+/** Whether a value is an acceptable positive amount. */
+function isPositive(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+}
+
+/** Clamp a date to a real `Date`; anything unusable becomes now. */
+function validDate(value) {
+  return value instanceof Date && !Number.isNaN(value.getTime()) ? value : new Date()
+}
+
+/** Call `unref` when the timer object supports it. */
+function unrefTimer(timer) {
+  if (timer !== null && timer !== undefined && typeof timer.unref === 'function') timer.unref()
+}
+
 export class TodayTokensLedger {
   /**
    * @param filePath - absolute path of `ledger.json`.
-   * @param options - `debounceMs` (flush debounce) and `readyTimeoutMs`
-   *   (safety valve for the backfill readiness promise) for tests.
+   * @param options - `debounceMs`, `readyTimeoutMs`, `retryDelayMs`,
+   *   `maxRetries`, `retryBackoff`, `concurrency` and `clock` for tests.
    */
-  constructor(filePath, { debounceMs = DEFAULT_FLUSH_DEBOUNCE_MS, readyTimeoutMs = DEFAULT_READY_TIMEOUT_MS } = {}) {
+  constructor(filePath, {
+    debounceMs = DEFAULT_FLUSH_DEBOUNCE_MS,
+    readyTimeoutMs = DEFAULT_READY_TIMEOUT_MS,
+    retryDelayMs = DEFAULT_RETRY_DELAY_MS,
+    maxRetries = DEFAULT_MAX_RETRIES,
+    retryBackoff = DEFAULT_RETRY_BACKOFF,
+    concurrency = DEFAULT_CONCURRENCY,
+    clock = () => new Date(),
+  } = {}) {
     this.filePath = filePath
     this.debounceMs = debounceMs
     this.readyTimeoutMs = readyTimeoutMs
-    this.ledger = { version: 1, days: {} }
-    this.timer = null
+    this.retryDelayMs = typeof retryDelayMs === 'number' && Number.isFinite(retryDelayMs) && retryDelayMs >= 0
+      ? retryDelayMs
+      : DEFAULT_RETRY_DELAY_MS
+    this.maxRetries = Number.isInteger(maxRetries) && maxRetries >= 0 ? maxRetries : DEFAULT_MAX_RETRIES
+    this.retryBackoff = typeof retryBackoff === 'number' && Number.isFinite(retryBackoff) && retryBackoff > 0
+      ? retryBackoff
+      : DEFAULT_RETRY_BACKOFF
+    this.concurrency = Number.isInteger(concurrency) && concurrency > 0 ? concurrency : DEFAULT_CONCURRENCY
+    this.clock = typeof clock === 'function' ? clock : () => new Date()
+    this.ledger = emptyLedger()
+    this.dayKey = null
+    /** Current reconcile mode: `incremental`, `legacy` or `fresh`. */
+    this.mode = 'fresh'
+    /** Whether routes may serve the ledger without waiting for initial rebuild. */
+    this.initialized = false
     this.disposed = false
-    this.backfilling = false
-    this.backfillSettled = false
+    this.timer = null
+    this.reconciling = false
     this.pending = []
+    this.passAdopted = {}
+    this.passWindow = null
     this.readyPromise = new Promise((resolve) => {
       this.resolveReady = resolve
     })
     this.readySettled = false
     this.readyTimer = null
+    this.lifecycleAbort = new AbortController()
+    this.chain = Promise.resolve()
+    this.retryTimer = null
+    this.retryAttempt = 0
+    this.retryExhaustedWarned = false
+    this.servicesProvider = null
+    this.lastServices = null
+    this.serviceWaitTimer = null
+    this.serviceWaitAttempts = 0
+    this.serviceRetryLimit = 10
+    this.serviceRetryDelayMs = 500
   }
 
   /**
-   * Enter backfill mode: every live event is queued instead of recorded, so
-   * the completed backfill can overwrite the day bucket once and merge the
-   * queue afterwards. Idempotent; a no-op once the backfill has settled.
+   * Load the file from disk. Missing files and corrupt documents start an
+   * uninitialized fresh ledger; v1-v3 documents migrate to `legacyDays` and
+   * are immediately servable; v4 is served immediately. Read/parse failures
+   * are warned and swallowed.
+   * @param todayKey - local today, injectable for tests.
+   * @returns this ledger.
    */
-  beginBackfill() {
-    if (this.backfillSettled) return this
-    this.backfilling = true
+  load(todayKey = localDateKey(this.clock())) {
+    let text
+    try {
+      text = readFileSync(this.filePath, 'utf8')
+    } catch (error) {
+      if (error && error.code !== 'ENOENT') console.warn(TAG, 'failed to read the ledger', error)
+      this.applyLoadedState('fresh', emptyLedger(), todayKey)
+      return this
+    }
+    const parsed = parseLedgerDocument(text, todayKey)
+    if (parsed.mode === 'corrupt') console.warn(TAG, 'corrupt ledger file; rebuilding from session logs')
+    this.applyLoadedState(parsed.mode, parsed.ledger, todayKey)
     return this
   }
 
   /**
-   * Settle the backfill and merge the live events it captured.
-   *
-   * On success every bucket of the recomputed window `[fromKey, toKey]` is
-   * overwritten — a day with no events in the snapshot is written as zeros,
-   * clearing whatever biased partial value earlier host runs had left there;
-   * the old value was a partial accumulation, never a different truth. On
-   * failure the old buckets stand. Then every queued
-   * live event is recorded unless the log snapshot already contains it
-   * (same session, `seq <=` the snapshot's max seq) — tokens, success and
-   * failure ride together. Ends with an immediate flush and resolves
-   * `whenReady`. Idempotent; always safe.
-   * @param result - `{ ok, fromKey, toKey, days, maxSeqBySession }`
-   *   from the backfill; `days` maps day keys to `{ tokens, success, failure }`.
+   * Install a parsed state and derive its startup mode.
+   * @param mode - `v4`, `legacy` or `corrupt`.
+   * @param ledger - sanitized v4 ledger.
    */
-  completeBackfill(result = {}) {
-    if (this.backfillSettled) return
-    this.backfillSettled = true
-    this.backfilling = false
-    const ok = result !== null && typeof result === 'object' && result.ok === true
-    if (ok) {
-      const days = result.days !== null && typeof result.days === 'object' && !Array.isArray(result.days)
-        ? result.days
-        : {}
-      const toKey = isDayKeyText(result.toKey) ? result.toKey : localDateKey()
-      const fromKey = isDayKeyText(result.fromKey) ? result.fromKey : shiftDateKey(toKey, -(MAX_WINDOW_DAYS - 1))
-      let ledger = this.ledger
-      // Overwrite the whole window (bounded, oldest first walk is avoided:
-      // walk from `toKey` backwards while the key stays in the window). The
-      // bound also protects against a nonsense window that never terminates.
-      for (let key = toKey, steps = 0; key !== null && key >= fromKey && steps < MAX_LEDGER_DAYS; steps += 1) {
-        const day = days[key]
-        const valid = day !== null && typeof day === 'object' && !Array.isArray(day)
-        ledger = replaceUsage(
-          ledger,
-          key,
-          valid ? day.tokens : 0,
-          valid ? day.success : 0,
-          valid ? day.failure : 0,
-        )
-        key = shiftDateKey(key, -1)
-      }
-      this.ledger = ledger
+  applyLoadedState(mode, ledger, todayKey = localDateKey(this.clock())) {
+    this.ledger = ledger
+    this.dayKey = todayKey
+    this.pending = []
+    this.passAdopted = {}
+    this.passWindow = null
+    if (mode === 'v4') {
+      this.mode = 'incremental'
+      this.initialized = true
+    } else if (mode === 'legacy') {
+      this.mode = 'legacy'
+      this.initialized = true
+    } else {
+      this.mode = 'fresh'
+      this.initialized = false
     }
-    const maxSeqBySession = result !== null && typeof result === 'object'
-      && result.maxSeqBySession !== null && typeof result.maxSeqBySession === 'object'
-      ? result.maxSeqBySession
-      : {}
-    for (const item of this.pending.splice(0)) {
-      const snapshotSeq = item.sessionId === null ? undefined : maxSeqBySession[item.sessionId]
-      if (item.seq !== null && typeof snapshotSeq === 'number' && Number.isFinite(snapshotSeq)
-        && item.seq <= snapshotSeq) continue
-      this.record(item.tokens, item.success, item.failure, item.at)
-    }
-    void this.flush()
-    this.markReady()
+    return this
   }
 
   /**
-   * A promise that resolves once the backfill has settled (or was skipped,
-   * or failed). Never rejects; a safety timeout keeps a wedged backfill from
-   * stalling readers forever.
+   * Prune the in-memory ledger when the local calendar day has rolled over.
+   * @param todayKey - current local today.
+   * @returns whether the ledger was re-pruned.
+   */
+  pruneForToday(todayKey) {
+    if (this.dayKey === todayKey) return false
+    this.ledger = pruneLedger(this.ledger, todayKey)
+    this.dayKey = todayKey
+    return true
+  }
+
+  /**
+   * Start the background single-flight reconcile loop. Optional services are
+   * polled with the existing bounded 10 × 500 ms window so a host that starts
+   * its session tree after this plugin still gets reconciled; fresh installs
+   * finalize initialization even when those services never appear.
+   * @param getServices - returns `{ controller, query }` at call time.
+   * @param options - bounded service retry window for tests.
+   */
+  start(getServices, { serviceRetryLimit = 10, serviceRetryDelayMs = 500 } = {}) {
+    if (this.disposed) return this
+    this.servicesProvider = typeof getServices === 'function' ? getServices : () => null
+    this.serviceRetryLimit = Number.isInteger(serviceRetryLimit) && serviceRetryLimit >= 0 ? serviceRetryLimit : 10
+    this.serviceRetryDelayMs = typeof serviceRetryDelayMs === 'number' && Number.isFinite(serviceRetryDelayMs) && serviceRetryDelayMs >= 0
+      ? serviceRetryDelayMs
+      : 500
+    this.serviceWaitAttempts = 0
+    this.clearServiceWaitTimer()
+    this.pollServices()
+    return this
+  }
+
+  /** Resolve the optional services, guarding against a provider that throws. */
+  resolveServices() {
+    let value
+    try {
+      value = typeof this.servicesProvider === 'function' ? this.servicesProvider() : null
+    } catch (error) {
+      console.warn(TAG, 'failed to read session services', error)
+      value = null
+    }
+    if (value === null || typeof value !== 'object') return null
+    const controller = value.controller
+    const query = value.query
+    if (!controller || typeof controller.list !== 'function') return null
+    if (!query || typeof query.readSession !== 'function') return null
+    return { controller, query }
+  }
+
+  /** Poll for the optional services and launch the startup pass once available. */
+  pollServices() {
+    if (this.disposed) return
+    const services = this.resolveServices()
+    if (services !== null) {
+      void this.requestReconcile({ services, reason: 'startup' })
+      return
+    }
+    if (this.serviceWaitAttempts < this.serviceRetryLimit) {
+      this.serviceWaitAttempts += 1
+      this.serviceWaitTimer = setTimeout(() => {
+        this.serviceWaitTimer = null
+        this.pollServices()
+      }, this.serviceRetryDelayMs)
+      unrefTimer(this.serviceWaitTimer)
+      return
+    }
+    void this.requestReconcile({
+      services: { controller: undefined, query: undefined },
+      reason: 'startup-unavailable',
+    })
+  }
+
+  /** Clear the startup service-wait timer. */
+  clearServiceWaitTimer() {
+    if (this.serviceWaitTimer !== null) {
+      clearTimeout(this.serviceWaitTimer)
+      this.serviceWaitTimer = null
+    }
+  }
+
+  /**
+   * Queue a reconcile request. Passes never overlap: a request arriving while
+   * another pass runs waits behind it in the single-flight chain.
+   * @param request - `{ services?, mode?, todayKey?, signal?, log?, concurrency? }`.
+   * @returns a promise for that pass's result (never rejects).
+   */
+  requestReconcile(request = {}) {
+    if (this.disposed) return Promise.resolve(emptyPassResult({ aborted: true }))
+    const run = this.chain.then(async () => {
+      try {
+        return await this.runPass(request)
+      } catch (error) {
+        console.warn(TAG, 'reconcile pass failed', error)
+        return emptyPassResult({ listingFailed: true })
+      }
+    })
+    this.chain = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  /**
+   * Directly run one reconcile pass with injected services; useful for the
+   * host and for tests. Same single-flight queue as the background pass.
+   * @param options - `controller`, `query`, `services`, `mode`, `todayKey`,
+   *   `signal`, `log`, `concurrency`.
+   * @returns the pass result.
+   */
+  reconcileNow({
+    controller,
+    query,
+    services,
+    mode,
+    todayKey,
+    signal,
+    log,
+    concurrency,
+  } = {}) {
+    const resolvedServices = services !== undefined ? services : { controller, query }
+    if (resolvedServices !== null && typeof resolvedServices === 'object'
+      && resolvedServices.controller !== null && typeof resolvedServices.controller === 'object'
+      && typeof resolvedServices.controller.list === 'function'
+      && resolvedServices.query !== null && typeof resolvedServices.query === 'object'
+      && typeof resolvedServices.query.readSession === 'function') {
+      this.lastServices = { controller: resolvedServices.controller, query: resolvedServices.query }
+    }
+    return this.requestReconcile({
+      services: resolvedServices,
+      mode,
+      todayKey,
+      signal,
+      log,
+      concurrency,
+      reason: 'manual',
+    })
+  }
+
+  /**
+   * Execute one reconcile pass and adopt its result according to the mode.
+   * @param request - queued pass request.
+   * @returns the pass result.
+   */
+  async runPass(request = {}) {
+    if (this.disposed) return emptyPassResult({ aborted: true })
+    const services = request.services !== undefined ? request.services : this.resolveServices()
+    const controller = services !== null && typeof services === 'object' ? services.controller : undefined
+    const query = services !== null && typeof services === 'object' ? services.query : undefined
+    const mode = request.mode !== undefined ? request.mode : this.mode
+    const todayKey = request.todayKey !== undefined
+      ? request.todayKey
+      : localDateKey(this.clock())
+    const log = typeof request.log === 'function'
+      ? request.log
+      : (...parts) => console.warn(TAG, ...parts)
+    const concurrency = request.concurrency !== undefined ? request.concurrency : this.concurrency
+    this.passWindow = windowBounds(todayKey)
+
+    let signal = this.lifecycleAbort.signal
+    if (request.signal !== undefined && request.signal !== null && typeof request.signal === 'object') {
+      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function') {
+        signal = AbortSignal.any([signal, request.signal])
+      } else if (request.signal.aborted === true) {
+        signal = request.signal
+      }
+    }
+
+    const applied = { changed: false }
+    const initialTodayKey = localDateKey(this.clock())
+    if (this.pruneForToday(initialTodayKey)) applied.changed = true
+    this.reconciling = true
+    this.passAdopted = {}
+    let result
+    try {
+      result = await reconcilePass({
+        state: this.ledger,
+        mode,
+        controller,
+        query,
+        todayKey,
+        signal,
+        log,
+        concurrency,
+        onSession: mode === 'incremental'
+          ? (sessionId, entry) => {
+            if (this.disposed) return
+            const writeToday = localDateKey(this.clock())
+            if (this.pruneForToday(writeToday)) applied.changed = true
+            const before = this.ledger
+            this.ledger = replaceSessionPartition(this.ledger, sessionId, entry, writeToday)
+            this.passAdopted[sessionId] = entry !== null && typeof entry === 'object'
+              && typeof entry.maxSeq === 'number' && Number.isFinite(entry.maxSeq)
+              ? entry.maxSeq
+              : null
+            if (this.ledger !== before) applied.changed = true
+          }
+          : undefined,
+        onMetadata: mode === 'incremental'
+          ? (sessionId, meta) => {
+            if (this.disposed) return
+            const writeToday = localDateKey(this.clock())
+            if (this.pruneForToday(writeToday)) applied.changed = true
+            const before = this.ledger
+            this.ledger = updateSessionMeta(this.ledger, sessionId, meta)
+            if (this.ledger !== before) applied.changed = true
+          }
+          : undefined,
+      })
+    } catch (error) {
+      log('reconcile pass failed', error)
+      result = emptyPassResult({ listingFailed: true })
+    } finally {
+      this.reconciling = false
+    }
+    if (this.disposed) return result
+    if (result.aborted) return result
+
+    // A pass may have started before local midnight and finished after it.
+    // Every post-await write (adoption, pending merge, pruning, flush) uses
+    // the clock's day at write time; the snapshot fold window stays the one
+    // the pass actually read with.
+    const writeToday = localDateKey(this.clock())
+    if (this.pruneForToday(writeToday)) applied.changed = true
+    const snapshotWindow = result !== null && typeof result === 'object'
+      && typeof result.fromKey === 'string' && typeof result.toKey === 'string'
+      ? { fromKey: result.fromKey, toKey: result.toKey }
+      : this.passWindow
+
+    if (mode === 'incremental') {
+      const merged = this.mergePending(this.passAdopted, writeToday, snapshotWindow)
+      if (applied.changed || merged) void this.flush()
+      this.handlePassOutcome(result)
+      return result
+    }
+
+    if (mode === 'fresh') {
+      const before = this.ledger
+      if (result.unavailable || result.listingFailed) {
+        this.ledger = adoptSessionMap(this.ledger, {}, undefined, writeToday)
+        this.passAdopted = {}
+        this.mergePending({}, writeToday, snapshotWindow)
+        this.mode = 'incremental'
+        this.markInitialized()
+        if (result.unavailable) {
+          this.clearRetryTimer()
+          this.retryAttempt = 0
+        } else {
+          this.handlePassOutcome(result)
+        }
+        if (this.ledger !== before) void this.flush()
+        return result
+      }
+      this.ledger = adoptSessionMap(this.ledger, result.sessions, undefined, writeToday)
+      this.passAdopted = adoptedMapOf(result.sessions)
+      this.mergePending(this.passAdopted, writeToday, snapshotWindow)
+      this.mode = 'incremental'
+      this.markInitialized()
+      this.handlePassOutcome(result)
+      if (this.ledger !== before) void this.flush()
+      return result
+    }
+
+    if (mode === 'legacy') {
+      const failed = result.unavailable || result.listingFailed
+        || (Array.isArray(result.failures) && result.failures.length > 0)
+      if (failed) {
+        const before = this.ledger
+        const merged = this.mergePending({}, writeToday, snapshotWindow)
+        if (merged || applied.changed || this.ledger !== before) void this.flush()
+        if (result.unavailable) {
+          this.clearRetryTimer()
+          this.retryAttempt = 0
+        } else {
+          this.handlePassOutcome(result)
+        }
+        return result
+      }
+      const before = this.ledger
+      this.ledger = adoptSessionMap(this.ledger, result.sessions, undefined, writeToday)
+      this.passAdopted = adoptedMapOf(result.sessions)
+      this.mergePending(this.passAdopted, writeToday, snapshotWindow)
+      this.mode = 'incremental'
+      this.clearRetryTimer()
+      this.retryAttempt = 0
+      this.retryExhaustedWarned = false
+      this.markReady()
+      if (this.ledger !== before) void this.flush()
+      return result
+    }
+
+    return result
+  }
+
+  /**
+   * Merge queued live events using the pass's adopted snapshots.
+   * @param adopted - `{ [sessionId]: maxSeq }`.
+   * @param todayKey - local today.
+   * @param snapshotWindow - fold window of the adopted snapshots.
+   * @returns whether the ledger changed.
+   */
+  mergePending(adopted, todayKey, snapshotWindow = this.passWindow) {
+    if (this.pending.length === 0) return false
+    const merged = applyPendingEvents(this.ledger, this.pending.splice(0), adopted, todayKey, snapshotWindow)
+    if (!merged.changed) return false
+    this.ledger = merged.ledger
+    return true
+  }
+
+  /**
+   * Schedule or clear background retries based on a pass outcome.
+   * @param result - reconcile pass result.
+   */
+  handlePassOutcome(result) {
+    if (this.disposed) return
+    const failed = result.listingFailed === true
+      || (Array.isArray(result.failures) && result.failures.length > 0)
+    if (!failed) {
+      this.clearRetryTimer()
+      this.retryAttempt = 0
+      this.retryExhaustedWarned = false
+      return
+    }
+    this.scheduleRetry()
+  }
+
+  /** Schedule one bounded exponential-backoff retry pass. */
+  scheduleRetry() {
+    if (this.disposed || this.retryTimer !== null || this.maxRetries <= 0) return
+    this.retryAttempt += 1
+    if (this.retryAttempt > this.maxRetries) {
+      if (!this.retryExhaustedWarned) {
+        this.retryExhaustedWarned = true
+        console.warn(TAG, 'reconcile retries exhausted')
+      }
+      return
+    }
+    const delay = Math.max(0, Math.round(this.retryDelayMs * Math.pow(this.retryBackoff, this.retryAttempt - 1)))
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      if (this.disposed) return
+      const services = this.resolveServices()
+        ?? (this.servicesProvider === null ? this.lastServices : null)
+      void this.requestReconcile({
+        services: services !== null ? services : { controller: undefined, query: undefined },
+        reason: 'retry',
+      })
+    }, delay)
+    unrefTimer(this.retryTimer)
+  }
+
+  /** Clear a pending retry timer, if any. */
+  clearRetryTimer() {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
+  }
+
+  /** Mark the ledger initialized (fresh rebuild done, whatever its outcome). */
+  markInitialized() {
+    if (!this.initialized) {
+      this.initialized = true
+      this.markReady()
+    }
+  }
+
+  /** Whether initial freshness has been established. */
+  isInitialized() {
+    return this.initialized === true
+  }
+
+  /**
+   * A promise that resolves once initialization settles (or the safety
+   * timeout fires). Never rejects; already-initialized ledgers resolve
+   * immediately without starting a timer.
    */
   whenReady() {
-    if (!this.backfilling) {
-      // No backfill in flight — never begun or already settled: readers are
-      // ready right now and no safety timer is needed.
+    if (this.initialized) {
       this.markReady()
       return this.readyPromise
     }
@@ -144,7 +590,7 @@ export class TodayTokensLedger {
         this.readyTimer = null
         this.markReady()
       }, this.readyTimeoutMs)
-      if (typeof this.readyTimer.unref === 'function') this.readyTimer.unref()
+      unrefTimer(this.readyTimer)
     }
     return this.readyPromise
   }
@@ -161,74 +607,70 @@ export class TodayTokensLedger {
   }
 
   /**
-   * Load the file from disk. A missing or corrupted file starts an empty
-   * ledger; a read error is warned and swallowed.
-   */
-  load() {
-    let text
-    try {
-      text = readFileSync(this.filePath, 'utf8')
-    } catch (error) {
-      if (error && error.code !== 'ENOENT') console.warn(TAG, 'failed to read the ledger', error)
-      this.ledger = { version: 1, days: {} }
-      return
-    }
-    this.ledger = deserializeLedger(text)
-  }
-
-  /**
    * Record one usage event's totals into the local calendar day of `now`.
-   * While a backfill is running the values are queued and merged when the
-   * backfill settles, so the recomputed bucket overwrite cannot lose them.
+   * Without a session it goes to the synthetic partition.
    * @param tokens - the event's token count.
-   * @param success - how many successful calls this record stands for (default 0).
-   * @param failure - how many failed calls this record stands for (default 0).
+   * @param success - successful calls represented (default 0).
+   * @param failure - failed calls represented (default 0).
    * @param now - date owning the record; defaults to now.
    */
   record(tokens, success = 0, failure = 0, now = new Date()) {
-    if (!isPositive(tokens) && !isPositive(success) && !isPositive(failure)) return
-    if (this.backfilling) {
-      this.pending.push({ sessionId: null, seq: null, tokens, success, failure, at: validDate(now) })
-      return
-    }
-    const before = this.ledger
-    this.ledger = recordUsage(this.ledger, localDateKey(now), tokens, success, failure)
-    if (this.ledger !== before) this.scheduleFlush()
+    this.recordLive(null, null, tokens, success, failure, now)
   }
 
   /**
-   * Record one live `session/event` event. Same as `record`, but during a
-   * backfill the event keeps its session id and sequence number so the
-   * settled snapshot can dedupe it.
+   * Record one live `session/event` event. While uninitialized or while a
+   * reconcile pass is running the event is queued (keeping its session id and
+   * seq for snapshot dedupe); otherwise it updates the session partition and
+   * derived day total immediately and schedules a debounced flush.
    * @param sessionId - the session the event belongs to, if known.
    * @param seq - the event's sequence number, if known.
    * @param tokens - the event's token count.
-   * @param success - how many successful calls this record stands for (default 0).
-   * @param failure - how many failed calls this record stands for (default 0).
+   * @param success - successful calls represented (default 0).
+   * @param failure - failed calls represented (default 0).
    * @param now - date owning the record; defaults to now.
    */
   recordLive(sessionId, seq, tokens, success = 0, failure = 0, now = new Date()) {
-    if (!isPositive(tokens) && !isPositive(success) && !isPositive(failure)) return
-    if (!this.backfilling) {
-      this.record(tokens, success, failure, now)
+    const tokenAmount = isPositive(tokens) ? tokens : 0
+    const successAmount = isPositive(success) ? success : 0
+    const failureAmount = isPositive(failure) ? failure : 0
+    if (tokenAmount === 0 && successAmount === 0 && failureAmount === 0) return
+    if (this.disposed) return
+    const id = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null
+    const seqNumber = typeof seq === 'number' && Number.isFinite(seq) && seq >= 0 ? seq : null
+    if (!this.initialized || this.reconciling) {
+      this.pending.push({
+        sessionId: id,
+        seq: seqNumber,
+        tokens: tokenAmount,
+        success: successAmount,
+        failure: failureAmount,
+        at: validDate(now),
+      })
       return
     }
-    this.pending.push({
-      sessionId: typeof sessionId === 'string' && sessionId !== '' ? sessionId : null,
-      seq: typeof seq === 'number' && Number.isFinite(seq) ? seq : null,
-      tokens,
-      success,
-      failure,
+    const todayKey = localDateKey(this.clock())
+    const before = this.ledger
+    this.pruneForToday(todayKey)
+    this.ledger = applyLiveUsage(this.ledger, {
+      sessionId: id,
+      seq: seqNumber,
+      tokens: tokenAmount,
+      success: successAmount,
+      failure: failureAmount,
       at: validDate(now),
-    })
+    }, todayKey, { dedupeSeq: true })
+    if (this.ledger !== before) this.scheduleFlush()
   }
 
   /**
    * The accumulated token count of one calendar day.
    * @param dateKey - `YYYY-MM-DD`; defaults to the local today.
    */
-  today(dateKey = localDateKey()) {
-    return todayTokens(this.ledger, dateKey)
+  today(dateKey) {
+    const todayKey = localDateKey(this.clock())
+    this.pruneForToday(todayKey)
+    return todayTokens(this.ledger, dateKey === undefined ? todayKey : dateKey)
   }
 
   /**
@@ -236,23 +678,49 @@ export class TodayTokensLedger {
    * @param dateKey - `YYYY-MM-DD`; defaults to the local today.
    * @returns `{ tokens, success, failure }`.
    */
-  todayTotals(dateKey = localDateKey()) {
-    return todayTotals(this.ledger, dateKey)
+  todayTotals(dateKey) {
+    const todayKey = localDateKey(this.clock())
+    this.pruneForToday(todayKey)
+    return todayTotals(this.ledger, dateKey === undefined ? todayKey : dateKey)
   }
 
   /**
    * The most recent `count` calendar days ending today, oldest first, missing
    * days zero-filled — the chart's data, straight from the ledger.
-   * @param count - window size (default 7).
+   * @param count - window size (default `RECENT_DAYS`).
    * @returns `[{ date, tokens, calls, success, failure }, ...]`.
    */
-  recent(count = 7) {
-    return recentDays(this.ledger, localDateKey(), count)
+  recent(count = RECENT_DAYS) {
+    const todayKey = localDateKey(this.clock())
+    this.pruneForToday(todayKey)
+    return recentDays(this.ledger, todayKey, count)
+  }
+
+  /**
+   * The one-date read snapshot used by the HTTP route: reads the local date
+   * exactly once, then derives the top-level today totals and the 7-day array
+   * from the same in-memory aggregate.
+   * @returns `{ date, tokens, calls, success, failure, days }`.
+   */
+  snapshotToday() {
+    const date = localDateKey(this.clock())
+    this.pruneForToday(date)
+    const totals = todayTotals(this.ledger, date)
+    return {
+      date,
+      tokens: totals.tokens,
+      calls: totals.success + totals.failure,
+      success: totals.success,
+      failure: totals.failure,
+      days: recentDays(this.ledger, date, RECENT_DAYS),
+    }
   }
 
   /** The in-memory ledger document (a defensive copy). */
   snapshot() {
-    return pruneLedger(this.ledger)
+    this.pruneForToday(localDateKey(this.clock()))
+    if (typeof structuredClone === 'function') return structuredClone(this.ledger)
+    return JSON.parse(JSON.stringify(this.ledger))
   }
 
   /** Schedule a debounced flush; errors stay inside the timer callback. */
@@ -260,9 +728,9 @@ export class TodayTokensLedger {
     if (this.disposed || this.timer !== null) return
     this.timer = setTimeout(() => {
       this.timer = null
-      this.flush()
+      void this.flush()
     }, this.debounceMs)
-    if (typeof this.timer.unref === 'function') this.timer.unref()
+    unrefTimer(this.timer)
   }
 
   /**
@@ -270,6 +738,10 @@ export class TodayTokensLedger {
    * target. Every failure is warned, never thrown.
    */
   async flush() {
+    if (this.timer !== null) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
     const temp = join(dirname(this.filePath), `.ledger-${process.pid}-${Math.random().toString(36).slice(2)}.tmp`)
     try {
       mkdirSync(dirname(this.filePath), { recursive: true })
@@ -286,49 +758,44 @@ export class TodayTokensLedger {
   }
 
   /**
-   * Flush pending writes, settle a backfill that was still running (its
-   * queued live events are recorded), and stop every timer. After this no
-   * further write is scheduled.
+   * Abort an in-flight pass, clear every timer (debounce, retry, service wait,
+   * readiness timeout), apply queued live events against the current pass's
+   * adopted snapshots, and flush. Idempotent.
    */
   dispose() {
+    if (this.disposed) return
     this.disposed = true
-    this.completeBackfill({ ok: false })
+    try {
+      this.lifecycleAbort.abort()
+    } catch {
+      /* abort should not fail; defensively ignore */
+    }
     if (this.timer !== null) {
       clearTimeout(this.timer)
       this.timer = null
     }
+    this.clearRetryTimer()
+    this.clearServiceWaitTimer()
     if (this.readyTimer !== null) {
       clearTimeout(this.readyTimer)
       this.readyTimer = null
     }
+    this.reconciling = false
+    try {
+      const todayKey = localDateKey(this.clock())
+      this.pruneForToday(todayKey)
+      const merged = applyPendingEvents(
+        this.ledger,
+        this.pending.splice(0),
+        this.passAdopted,
+        todayKey,
+        this.passWindow,
+      )
+      if (merged.changed) this.ledger = merged.ledger
+    } catch (error) {
+      console.warn(TAG, 'failed to merge pending live events on dispose', error)
+    }
     this.markReady()
     void this.flush()
   }
-}
-
-/**
- * Whether a value is an acceptable positive amount: a usage record needs at
- * least one finite, positive token or call count to matter at all.
- * @param value - token or call amount.
- */
-function isPositive(value) {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-}
-
-/** Whether a value is a `YYYY-MM-DD` calendar key string. */
-function isDayKeyText(key) {
-  return typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key)
-}
-
-/** How many buckets one settled backfill may overwrite. */
-const MAX_WINDOW_DAYS = 7
-
-/**
- * Clamp a date to a real `Date`; anything unusable becomes now, so a queued
- * live event without a parseable time still lands in a sensible bucket.
- * @param value - date or date-like value.
- * @returns a valid `Date`.
- */
-function validDate(value) {
-  return value instanceof Date && !Number.isNaN(value.getTime()) ? value : new Date()
 }

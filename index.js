@@ -1,20 +1,21 @@
 /**
  * Host half of the today-tokens bundle.
  *
- * It owns one durable ledger — today's token count per local calendar day —
- * under `<dshHome>/dsh-today-tokens/ledger.json`, serves today's bucket to
- * the browser through one owner-only GET route, and keeps the current day
- * full from two sources: a boot backfill that folds every assistant usage
- * event of today out of the session logs (fork-inherited events excluded),
- * and live `session/event` assistant messages from then on.
+ * It owns one durable, rebuildable ledger — per-session day partitions for the
+ * recent display window under `<dshHome>/dsh-today-tokens/ledger.json`, with
+ * day totals derived as their sum. A background single-flight reconcile keeps
+ * it aligned with the host's session logs (incremental on valid v4 ledgers,
+ * one full rebuild after a fresh/corrupt install or a v1-v3 migration), while
+ * live `session/event` events update it immediately outside passes. The
+ * owner-only GET route serves the in-memory snapshot; it only waits for
+ * initialization on a fresh/corrupt ledger with no old data to show.
  * @module dsh-today-tokens
  */
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { backfillRange } from './host/backfill.js'
-import { eventTotals, localDateKey, shiftDateKey } from './host/ledger.js'
+import { eventTotals } from './host/ledger.js'
 import { makeTodayRoute } from './host/routes.js'
 import { TodayTokensLedger } from './host/store.js'
 
@@ -24,19 +25,16 @@ export const name = 'dsh-today-tokens'
  * The route family needs the web server only: the route declares
  * `auth: 'required'`, so WebServer's route-level admission decides before the
  * handler runs. The optional session services are looked up through `ctx.get`,
- * not injected: a host without them simply has no backfill, and the plugin
- * still serves the ledger.
+ * not injected: a host without them simply has no session-log reconcile, and
+ * the plugin still serves the ledger and live events.
  */
 export const inject = ['webServer']
 
-/** Concurrent `readSession` calls during the backfill. */
-const BACKFILL_CONCURRENCY = 3
-
-/** How many times the backfill waits for the optional session services to appear. */
-const BACKFILL_RETRY_LIMIT = 10
+/** How many times the startup waits for the optional session services to appear. */
+const SERVICE_RETRY_LIMIT = 10
 
 /** Delay between those checks; the session tree can start after this plugin. */
-const BACKFILL_RETRY_DELAY_MS = 500
+const SERVICE_RETRY_DELAY_MS = 500
 
 const TAG = '[dsh-today-tokens]'
 
@@ -54,10 +52,14 @@ export function resolveDshHome(env = process.env) {
 /**
  * Mount the host half.
  * @param ctx - host plugin context with the web server.
+ * @param options - optional `ledgerOptions` / service-wait overrides for tests.
  */
-export function apply(ctx) {
+export function apply(ctx, options = {}) {
   const directory = join(resolveDshHome(), 'dsh-today-tokens')
-  const ledger = new TodayTokensLedger(join(directory, 'ledger.json'))
+  const ledgerOptions = options && typeof options === 'object'
+    ? (options.ledgerOptions !== undefined ? options.ledgerOptions : options)
+    : {}
+  const ledger = new TodayTokensLedger(join(directory, 'ledger.json'), ledgerOptions)
   try {
     ledger.load()
   } catch (error) {
@@ -65,10 +67,6 @@ export function apply(ctx) {
     // not fail activation: the route serves the in-memory snapshot from here.
     console.warn(TAG, 'failed to load the ledger', error)
   }
-  // Enter backfill mode before any listener exists: live events arriving
-  // during the backfill are queued and merged once it settles, so the
-  // recomputed day bucket can never lose them.
-  ledger.beginBackfill()
 
   ctx.effect(() => {
     let dispose
@@ -105,32 +103,13 @@ export function apply(ctx) {
   })
 
   ctx.effect(() => {
-    const abort = new AbortController()
-    const signal = abort.signal
-    let timer = null
-    let attempts = 0
-    let settled = false
-
-    // Settle exactly once: success overwrites the day bucket with the
-    // recomputed total and merges the queued live events; failure keeps the
-    // old bucket and merges them anyway. Either way the route's whenReady
-    // resolves and the result lands on disk.
-    const finish = (result) => {
-      if (settled) return
-      settled = true
-      try {
-        ledger.completeBackfill(result)
-      } catch (error) {
-        console.warn(TAG, 'failed to settle the backfill', error)
-      }
-    }
-
-    const run = () => {
-      timer = null
-      if (signal.aborted) {
-        finish({ ok: false })
-        return
-      }
+    const serviceRetryLimit = options && typeof options.serviceRetryLimit === 'number'
+      ? options.serviceRetryLimit
+      : SERVICE_RETRY_LIMIT
+    const serviceRetryDelayMs = options && typeof options.serviceRetryDelayMs === 'number'
+      ? options.serviceRetryDelayMs
+      : SERVICE_RETRY_DELAY_MS
+    ledger.start(() => {
       let controller
       let query
       try {
@@ -140,60 +119,17 @@ export function apply(ctx) {
         controller = undefined
         query = undefined
       }
-      if (!controller || !query) {
-        // The session tree can start after this plugin; give it a moment,
-        // then skip the backfill silently — the live listener keeps working.
-        attempts += 1
-        if (attempts <= BACKFILL_RETRY_LIMIT) {
-          timer = setTimeout(run, BACKFILL_RETRY_DELAY_MS)
-          if (timer !== null && typeof timer.unref === 'function') timer.unref()
-        } else {
-          finish({ ok: false })
-        }
-        return
-      }
-      // The window is pinned when the backfill starts: completing after
-      // midnight must not overwrite the new day with yesterday's totals.
-      const todayKey = localDateKey()
-      const fromKey = shiftDateKey(todayKey, -6)
-      void backfillRange({
-        controller,
-        query,
-        fromKey,
-        toKey: todayKey,
-        signal,
-        concurrency: BACKFILL_CONCURRENCY,
-        log: (...parts) => console.warn(TAG, ...parts),
-      })
-        .then((result) => {
-          finish({
-            ok: result.ok === true,
-            fromKey,
-            toKey: todayKey,
-            days: result.days,
-            maxSeqBySession: result.maxSeqBySession,
-          })
-        })
-        .catch((error) => {
-          if (!signal.aborted) console.warn(TAG, 'backfill failed', error)
-          finish({ ok: false })
-        })
-    }
-
-    run()
-
+      return { controller, query }
+    }, { serviceRetryLimit, serviceRetryDelayMs })
     return () => {
-      abort.abort()
-      if (timer !== null) {
-        clearTimeout(timer)
-        timer = null
+      try {
+        ledger.dispose()
+      } catch (error) {
+        console.warn(TAG, 'failed to dispose the ledger', error)
       }
-      finish({ ok: false })
-      ledger.dispose()
     }
-  }, 'dsh-today-tokens: backfill')
+  }, 'dsh-today-tokens: reconcile')
 
-  ctx.effect(() => () => ledger.dispose(), 'dsh-today-tokens: ledger')
 }
 
 /**

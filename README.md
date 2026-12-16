@@ -22,20 +22,49 @@
 - **tokens** = 事件的 `usageTokens`（input + output + cacheRead + cacheWrite）；`reasoningTokens` 不重复相加；非有限/负值按 0；标题生成不记录 tokens（已知口径限制）。
 - 所有 provider/model、所有会话（含子代理）都计入，不做归因。
 - 按宿主本地日历日分桶，跨午夜显示为 0。
-- **每次宿主启动都重扫最近 7 天窗口**（tokens/success/failure 同时，自愈）：只统计 `updatedAt` 落在窗口内的非 blank 会话（含 `origin: 'subagent'`），跳过会话日志头部 `inheritedEventCount` 个 fork 继承事件，按 `event.time` 的本地日分桶、只保留窗口内日期；回填完成后按天**覆盖**窗口内全部 7 个桶（无事件的天写 0，清掉旧偏差；失败则保留旧桶），再把回填期间到达、未被快照覆盖（`seq > 快照最大 seq` 或会话不在快照内）的实时事件补上（三项同进同退）。之后实时累加，按本地日归零。「自愈」的含义：账本损坏、漏记或旧版本统计口径残留，都会在下次启动被窗口重扫覆盖修正，不需要手工清理。
+- 显示与保留窗口统一为 `RECENT_DAYS = 7`：只保留 `[今天-6, 今天]` 的真实日历日（非法/未来日期键丢弃），事件按 `event.time` 的宿主本地日入桶。
+- **按会话分区的持久化增量物化视图 + 后台对账**：账本保存每个会话自己的 day 分区（跳过日志头部 `inheritedEventCount` 个 fork 继承事件，只保留窗口内日期），`days` 总汇总不落盘、由所有 session 分区（以及过渡期可选的 `legacyDays`）求和维护；账本只是会话日志的可重建投影。
+- 启动后后台**单飞**（不并发）执行对账：
+  - 已初始化（有效 v4）时只做**增量对账**：窗口内 `updatedAt` 未变的非 blank 会话直接跳过，不调用 `listEvents`/`readSession`；`updatedAt` 变化时，若可选服务 `sessionQuery.listEvents` 可用且元数据显示没有新的可能计数事件类型（`assistant/message`、`assistant/attempt`、`compaction/summary`、`compaction/end`、`session/title-llm-request` 均保守视为可能计数，compaction 事件不因缺少 data 而忽略），并且没有截断/重写迹象（元数据最大 seq 不小于条目 maxSeq），只更新该会话的 `updatedAt`/`maxSeq`，不改变金额；否则读取完整 `readSession` 快照。`listEvents` 不可用或抛错时退回完整快照；没有可信快照条目的会话（如仅由实时事件创建）不走捷径。
+  - 读取成功时按会话原子替换旧分区：日汇总先减旧分区再加新分区，更新 `updatedAt`/`maxSeq`。失败或快照非法时保留该会话旧分区与旧元数据，不影响其它会话，并在当前 pass 结束后按受控指数退避后台重试（可配置短延迟/有限次数，定时器 unref，dispose 清理）。
+  - `updatedAt` 在窗口内的候选会话（含子代理）；`concurrency = 3` worker pool，读取间检查 AbortSignal。
+- **全量重建**只在这些情况发生：全新安装、v4 文件损坏无法解析、或从 v1/v2/v3 迁移。旧格式 v1/v2/v3 的按天汇总迁移到 `legacyDays`（保留原迁移语义：v1 数字天值按 tokens；v2 `{tokens, calls}` 的 calls 计成功；v3 对象按字段）并立即服务旧数据，后台做一次全量重建；全量重建只有**全部候选会话读取成功**才用新 `sessions` 替换并清空 `legacyDays`（期间不会把新 sessions 与 legacy 叠加造成双计），失败则保留 `legacyDays` + 期间实时事件并安排重试。全新安装/损坏文件视为未初始化，后台全量重建，即使部分失败或服务缺失重试耗尽，本次流程结束也会置为已初始化：成功的会话分区先可用，失败会话下次增量/重试补读。
+- 实时 `session/event` 仍按上述口径折算；未初始化或对账 pass 进行期间进入 pending 队列，pass 结束后合并：仅当该会话本次采用了快照且事件 `seq <= 快照 maxSeq` 时跳过，否则全部应用（含创建新会话分区、无 sessionId 的 `synthetic:live` 保底分区；`seq` 为 null/无效不丢弃）。非对账期间直接按 `(sessionId, seq)` 幂等更新会话分区与日汇总（重复/旧 seq 跳过），防抖落盘。聚合不变量始终成立：`days = legacyDays + Σ sessions[*].days`。
+- 保留期相对今天裁剪：会话条目没有窗口内 days 且 `updatedAt` 不在窗口内会被清理；`updatedAt` 在窗口内但暂无 days 的条目保留，便于下次对账跳过读取。
 
 ## 存储
 
-账本持久化在 `<DSH_HOME>/dsh-today-tokens/ledger.json`（`DSH_HOME` 未设置则为 `~/.dsh`），形状 `{ version: 3, days: { 'YYYY-MM-DD': { tokens, success, failure } } }`；旧版向下兼容：v1 数字天值 → `{tokens, success: 0, failure: 0}`，v2 `{tokens, calls}` → `{tokens, success: calls, failure: 0}`（旧 calls 只统计成功 assistant/message），新写入统一 v3 对象。临时文件 + rename 原子写，防抖约 2 秒（回填完成立即落盘），只保留最近 8 天（覆盖 7 日窗口），损坏文件按空账本处理。
+账本持久化在 `<DSH_HOME>/dsh-today-tokens/ledger.json`（`DSH_HOME` 未设置则为 `~/.dsh`），文档版本 **4**：
+
+```json
+{
+  "version": 4,
+  "sessions": {
+    "<sessionId>": {
+      "updatedAt": 1790000000000,
+      "maxSeq": 12,
+      "days": { "YYYY-MM-DD": { "tokens": 0, "success": 0, "failure": 0 } }
+    }
+  },
+  "legacyDays": { "YYYY-MM-DD": { "tokens": 0, "success": 0, "failure": 0 } }
+}
+```
+
+- `days` 总汇总不写入文件，加载时校验并重建聚合；`legacyDays` 仅在存在时写入（v4 迁移过渡期）。
+- 旧版向下兼容：v1/v2/v3 迁移到 `legacyDays` 后立即服务并后台全量重建；v4 损坏无法解析按未初始化处理，后台全量重建。
+- 临时文件 + rename 原子写，防抖约 2 秒（对账 pass 完成/初始化完成立即落盘），读写/解析失败只 `warn` 不抛错；dispose 时 abort 在途对账、清理防抖/重试/就绪超时/服务等待定时器、合并 pending 实时事件并落盘，幂等安全。
 
 ## HTTP
 
-`GET /api/dsh-today-tokens/today`（owner-only，`cache-control: no-store`）返回 `{ ok, date, tokens, calls, success, failure, days }`；`days` 为 7 项旧 → 新数组 `[{ date, tokens, calls, success, failure }, ...]`，最后一项与顶层今日值一致。首次读取会等待启动回填收尾（成功/失败/跳过都会收尾，不产生 500），客户端每 15 秒轮询并在页面重新可见时立即刷新，失败保留上次值并标记 stale。
+`GET /api/dsh-today-tokens/today`（owner-only，`cache-control: no-store`）返回 `{ ok, date, tokens, calls, success, failure, days }`；`days` 恒为 7 项旧 → 新数组 `[{ date, tokens, calls, success, failure }, ...]`，缺失补零，末项与顶层今日值一致。store 的 `snapshotToday()` 每次只读取一次本地日期，从同一内存聚合快照生成 `date`、今日值与 7 日数组。
+
+路由行为：账本已初始化时立即返回内存快照，**绝不等待**已初始化状态下的后台增量对账；仅全新安装/损坏无旧数据（未初始化）时等待初始就绪（保留安全超时），若超时仍未初始化则返回 `503 { ok: false, error: 'initializing' }`（客户端保持 loading）。初始化流程无论成功/失败/服务缺失重试耗尽，完成时都会置为已初始化，避免永久挂起。客户端每 15 秒轮询并在页面重新可见时立即刷新，失败保留上次值并标记 stale。
 
 ## 限制
 
 - 不做费用/余额、provider/model 拆分或任何设置项。
-- 图表与明细只展示最近 7 天（含今天）；更早的用量即使留在账本里也不展示。
+- 图表与明细只展示最近 7 天（含今天）；账本按相对今天的 7 天窗口裁剪，更早的用量不保留。
 - 标题生成请求在会话日志中无 usage、无失败结果：**算进请求数**（每次成功 1 次），但 tokens 计 0、不计失败，成功率因此略微乐观。
 - 成功率 = success / (success + failure)，当天无调用时显示 `—`。
-- 回填只覆盖会话日志可追溯的窗口；日志已被宿主清理的旧天按 0 处理。
+- 对账只覆盖会话日志可追溯的窗口；日志已被宿主清理的旧天按 0 处理。legacyDays 全量重建必须所有候选读取成功才替换，失败期间旧数据与实时事件并存，待重试成功后收敛。
+- 无 sessionId 的实时事件无法从会话日志重建，保存在 `synthetic:live` 分区并在全量重建后继续保留。

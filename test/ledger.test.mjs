@@ -3,22 +3,36 @@ import assert from 'node:assert/strict'
 
 import {
   LEDGER_VERSION,
-  MAX_LEDGER_DAYS,
+  RECENT_DAYS,
+  SYNTHETIC_SESSION_ID,
   localDateKey,
+  isDayKey,
+  shiftDateKey,
+  recentWindowKeys,
+  isInWindow,
   usageTokens,
   eventTotals,
   emptyLedger,
+  emptyDay,
+  aggregateDays,
   sanitizeLedger,
-  recordUsage,
-  replaceUsage,
-  todayTokens,
-  todayTotals,
+  parseLedgerValue,
+  parseLedgerDocument,
   serializeLedger,
   deserializeLedger,
-  pruneLedger,
+  replaceSessionPartition,
+  updateSessionMeta,
+  applyLiveUsage,
+  applyPendingEvents,
+  adoptSessionMap,
+  todayTokens,
+  todayTotals,
   recentDays,
-  shiftDateKey,
 } from '../host/ledger.js'
+
+const NOW = new Date()
+const TODAY = localDateKey(NOW)
+const day = (delta) => shiftDateKey(TODAY, delta)
 
 test('usageTokens sums input + output + cacheRead + cacheWrite', () => {
   assert.equal(usageTokens({ inputTokens: 10, outputTokens: 4, cacheReadTokens: 3, cacheWriteTokens: 2 }), 19)
@@ -46,8 +60,25 @@ test('localDateKey renders the local calendar day as YYYY-MM-DD', () => {
   assert.equal(localDateKey(new Date(2026, 11, 15, 0, 0, 0, 0)), '2026-12-15')
 })
 
-test('the ledger keeps a full 7-day window plus headroom (8 days)', () => {
-  assert.equal(MAX_LEDGER_DAYS, 8)
+test('LEDGER_VERSION is 4 and the display window is 7 days', () => {
+  assert.equal(LEDGER_VERSION, 4)
+  assert.equal(RECENT_DAYS, 7)
+  assert.deepEqual(recentWindowKeys('2026-12-15'), [
+    '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15',
+  ])
+})
+
+test('isDayKey validates real calendar dates, not just the regex', () => {
+  for (const good of ['2026-12-15', '2024-02-29', '2026-01-01', '2026-12-31']) {
+    assert.equal(isDayKey(good), true, good)
+  }
+  for (const bad of [
+    undefined, null, '', '2026-12-1', '2026-2-15', '15-12-2026',
+    '2026-02-30', '2026-02-29', '2024-02-30', '2026-13-01', '2026-00-10',
+    '9999-99-99', 'not-a-date', 42,
+  ]) {
+    assert.equal(isDayKey(bad), false, String(bad))
+  }
 })
 
 test('shiftDateKey moves whole calendar days across months, years and leap days', () => {
@@ -57,15 +88,14 @@ test('shiftDateKey moves whole calendar days across months, years and leap days'
   assert.equal(shiftDateKey('2026-12-01', -1), '2026-11-30')
   assert.equal(shiftDateKey('2026-12-31', 1), '2027-01-01')
   assert.equal(shiftDateKey('2026-01-01', -1), '2025-12-31')
-  assert.equal(shiftDateKey('2024-02-28', 1), '2024-02-29') // leap year
+  assert.equal(shiftDateKey('2024-02-28', 1), '2024-02-29')
   assert.equal(shiftDateKey('2024-02-29', 1), '2024-03-01')
-  assert.equal(shiftDateKey('2026-02-28', 1), '2026-03-01') // non-leap year
-  // DST-proof: the arithmetic is UTC calendar math, day boundaries intact
+  assert.equal(shiftDateKey('2026-02-28', 1), '2026-03-01')
   assert.equal(shiftDateKey('2026-03-08', 1), '2026-03-09')
   assert.equal(shiftDateKey('2026-11-01', 1), '2026-11-02')
 })
 
-test('shiftDateKey rejects unusable keys and deltas instead of guessing', () => {
+test('shiftDateKey rejects unreal keys and bad deltas', () => {
   for (const bad of [undefined, null, '', '2026-12-1', '2026-2-15', '15-12-2026', '2026-02-30', '2026-13-01', 'not-a-date', 42]) {
     assert.equal(shiftDateKey(bad, 1), null)
   }
@@ -74,15 +104,29 @@ test('shiftDateKey rejects unusable keys and deltas instead of guessing', () => 
   }
 })
 
+test('isInWindow accepts only the 7 real days ending today', () => {
+  const today = '2026-12-15'
+  assert.equal(isInWindow('2026-12-09', today), true)
+  assert.equal(isInWindow('2026-12-15', today), true)
+  assert.equal(isInWindow('2026-12-08', today), false)
+  assert.equal(isInWindow('2026-12-16', today), false)
+  assert.equal(isInWindow('2026-02-30', today), false)
+})
+
+test('emptyLedger is v4 with no sessions and empty derived days', () => {
+  assert.deepEqual(emptyLedger(), { version: 4, sessions: {}, days: {} })
+  assert.deepEqual(emptyDay(), { tokens: 0, success: 0, failure: 0 })
+})
+
 test('recentDays returns count rows oldest → newest, missing days zero-filled', () => {
   const ledger = {
-    version: 3,
+    version: 4,
     days: {
       '2026-12-15': { tokens: 100, success: 3, failure: 1 },
       '2026-12-12': { tokens: 50, success: 2, failure: 0 },
     },
   }
-  assert.deepEqual(recentDays(ledger, '2026-12-15', 7), [
+  assert.deepEqual(recentDays(ledger, '2026-12-15'), [
     { date: '2026-12-09', tokens: 0, calls: 0, success: 0, failure: 0 },
     { date: '2026-12-10', tokens: 0, calls: 0, success: 0, failure: 0 },
     { date: '2026-12-11', tokens: 0, calls: 0, success: 0, failure: 0 },
@@ -93,39 +137,21 @@ test('recentDays returns count rows oldest → newest, missing days zero-filled'
   ])
 })
 
-test('recentDays honors the requested count and tolerates garbage input', () => {
-  const ledger = { version: 3, days: { '2026-12-15': { tokens: 7, success: 1, failure: 0 } } }
+test('recentDays honors count and tolerates garbage input', () => {
+  const ledger = { version: 4, days: { '2026-12-15': { tokens: 7, success: 1, failure: 0 } } }
   assert.deepEqual(recentDays(ledger, '2026-12-15', 2), [
     { date: '2026-12-14', tokens: 0, calls: 0, success: 0, failure: 0 },
     { date: '2026-12-15', tokens: 7, calls: 1, success: 1, failure: 0 },
   ])
-  assert.equal(recentDays(ledger, '2026-12-15', 0).length, 7) // bad count falls back to 7
+  assert.equal(recentDays(ledger, '2026-12-15', 0).length, 7)
   assert.equal(recentDays(ledger, '2026-12-15', 'x').length, 7)
-  assert.equal(recentDays(null, '2026-12-15').length, 7) // empty ledger, all zeros
-  // an unusable end key still yields count rows, with null dates
+  assert.equal(recentDays(null, '2026-12-15').length, 7)
   const broken = recentDays(ledger, 'nope', 3)
   assert.equal(broken.length, 3)
   for (const row of broken) {
     assert.equal(row.date, null)
     assert.equal(row.tokens, 0)
   }
-})
-
-test('the ledger is version 3 and days hold {tokens, success, failure}', () => {
-  assert.equal(LEDGER_VERSION, 3)
-  assert.deepEqual(todayTotals(emptyLedger(), '2026-12-15'), { tokens: 0, success: 0, failure: 0 })
-})
-
-test('todayTokens accumulates per local day and resets across midnight', () => {
-  let ledger = emptyLedger()
-  ledger = recordUsage(ledger, '2026-12-14', 100)
-  ledger = recordUsage(ledger, '2026-12-14', 50)
-  ledger = recordUsage(ledger, '2026-12-15', 7)
-  assert.equal(todayTokens(ledger, '2026-12-14'), 150)
-  assert.equal(todayTokens(ledger, '2026-12-15'), 7)
-  // 跨午夜：新的一天没有记录，显示 0
-  assert.equal(todayTokens(ledger, '2026-12-16'), 0)
-  assert.equal(todayTokens(emptyLedger(), '2026-12-15'), 0)
 })
 
 test('eventTotals: assistant/message is a success, usage optional (tokens 0)', () => {
@@ -136,151 +162,419 @@ test('eventTotals: assistant/message is a success, usage optional (tokens 0)', (
   assert.deepEqual(eventTotals('assistant/message', { usage: 'garbage' }), { tokens: 0, success: 1, failure: 0 })
 })
 
-test('eventTotals: assistant/attempt is one failure; llm/retry types are ignored (no double count)', () => {
+test('eventTotals: assistant/attempt is one failure; retry events ignored', () => {
   assert.deepEqual(eventTotals('assistant/attempt', { attempt: 'x' }), { tokens: 0, success: 0, failure: 1 })
   assert.equal(eventTotals('llm/retry', { usage: { inputTokens: 50 } }), null)
   assert.equal(eventTotals('llm/retry-started', {}), null)
 })
 
-test('eventTotals: compaction/summary counts only llmStreamCall or usage-object summaries', () => {
+test('eventTotals: compaction summaries and end errors', () => {
   assert.deepEqual(eventTotals('compaction/summary', { llmStreamCall: true }), { tokens: 0, success: 1, failure: 0 })
   assert.deepEqual(eventTotals('compaction/summary', { usage: { inputTokens: 100 } }), { tokens: 100, success: 1, failure: 0 })
   assert.deepEqual(eventTotals('compaction/summary', { llmStreamCall: true, usage: { inputTokens: 50 } }), { tokens: 50, success: 1, failure: 0 })
-  assert.equal(eventTotals('compaction/summary', {}), null) // template summary
+  assert.equal(eventTotals('compaction/summary', {}), null)
   assert.equal(eventTotals('compaction/summary', { llmStreamCall: false, usage: 'garbage' }), null)
-})
-
-test('eventTotals: compaction/end failure only for a non-empty string error', () => {
   assert.deepEqual(eventTotals('compaction/end', { error: 'boom' }), { tokens: 0, success: 0, failure: 1 })
   assert.equal(eventTotals('compaction/end', { error: '' }), null)
   assert.equal(eventTotals('compaction/end', { error: 123 }), null)
   assert.equal(eventTotals('compaction/end', {}), null)
 })
 
-test('eventTotals: session/title-llm-request is one success without tokens', () => {
+test('eventTotals: title request is one success; hostile input returns null', () => {
   assert.deepEqual(eventTotals('session/title-llm-request', { title: 'x' }), { tokens: 0, success: 1, failure: 0 })
-})
-
-test('eventTotals: hostile input and unknown types return null', () => {
   for (const bad of [null, undefined, 'made/up-type']) {
-    const totals = eventTotals(bad, { usage: { inputTokens: 9 } })
-    assert.equal(totals, null)
+    assert.equal(eventTotals(bad, { usage: { inputTokens: 9 } }), null)
   }
 })
 
-test('recordUsage adds tokens, success and failure independently', () => {
-  let ledger = emptyLedger()
-  ledger = recordUsage(ledger, '2026-12-15', 10, 1, 0)
-  ledger = recordUsage(ledger, '2026-12-15', 4, 1, 0)
-  ledger = recordUsage(ledger, '2026-12-15', 0, 1, 0) // zero tokens still counts the success
-  ledger = recordUsage(ledger, '2026-12-15', 0, 0, 1) // zero tokens, one failure
-  assert.deepEqual(todayTotals(ledger, '2026-12-15'), { tokens: 14, success: 3, failure: 1 })
-  assert.equal(todayTokens(ledger, '2026-12-15'), 14)
-})
-
-test('recordUsage ignores invalid amounts and dates (reference preserved)', () => {
-  const ledger = recordUsage(emptyLedger(), '2026-12-15', 10, 1, 0)
-  assert.equal(recordUsage(ledger, '2026-12-15', NaN, NaN, NaN), ledger)
-  assert.equal(recordUsage(ledger, '2026-12-15', -1, 0, 0), ledger)
-  assert.equal(recordUsage(ledger, 'not-a-date', 5, 1, 0), ledger)
-  assert.equal(recordUsage(ledger, '2026-12-15', 0, 0, 0), ledger)
-  assert.equal(todayTokens(recordUsage(ledger, '2026-12-15', Infinity, 0, 0), '2026-12-15'), 10)
-})
-
-test('replaceUsage overwrites the whole day with tokens, success and failure', () => {
-  let ledger = recordUsage(emptyLedger(), '2026-12-15', 500, 9, 3)
-  ledger = replaceUsage(ledger, '2026-12-15', 300, 7, 2)
-  assert.deepEqual(todayTotals(ledger, '2026-12-15'), { tokens: 300, success: 7, failure: 2 })
-  ledger = replaceUsage(ledger, '2026-12-14', NaN, undefined, undefined)
-  assert.deepEqual(todayTotals(ledger, '2026-12-14'), { tokens: 0, success: 0, failure: 0 })
-  assert.equal(replaceUsage(ledger, 'nope', 1, 1, 0), ledger)
-})
-
-test('legacy version-1 numeric days read as {tokens, success: 0, failure: 0}', () => {
-  const ledger = sanitizeLedger({
-    version: 1,
-    days: {
-      '2026-12-15': 10,
-      '2026-12-14': 'oops',
-      '2026-12-13': -3,
-      'bad-key': 5,
-      '2026-12-12': 1.5,
+test('sanitizeLedger rebuilds v4 aggregate from sessions and ignores persisted days', () => {
+  const input = {
+    version: 4,
+    days: { [TODAY]: { tokens: 99999, success: 99, failure: 99 } },
+    sessions: {
+      s1: {
+        updatedAt: NOW.getTime(),
+        maxSeq: 5,
+        days: {
+          [TODAY]: { tokens: 10, success: 1, failure: 0 },
+          [day(-1)]: { tokens: 5, success: 0, failure: 1 },
+        },
+      },
+      s2: {
+        updatedAt: null,
+        maxSeq: null,
+        days: { [TODAY]: { tokens: 3, success: 1, failure: 0 } },
+      },
     },
-  })
-  assert.equal(ledger.version, LEDGER_VERSION)
-  assert.deepEqual(ledger.days, {
-    '2026-12-15': { tokens: 10, success: 0, failure: 0 },
-    '2026-12-12': { tokens: 1.5, success: 0, failure: 0 },
-  })
+  }
+  const ledger = sanitizeLedger(input, TODAY)
+  assert.equal(ledger.version, 4)
+  assert.equal(ledger.legacyDays, undefined)
+  assert.deepEqual(ledger.days[TODAY], { tokens: 13, success: 2, failure: 0 })
+  assert.deepEqual(ledger.days[day(-1)], { tokens: 5, success: 0, failure: 1 })
+  assert.deepEqual(ledger.sessions.s1.days[TODAY], { tokens: 10, success: 1, failure: 0 })
 })
 
-test('version-2 {tokens, calls} days migrate to success with zero failures', () => {
-  const ledger = sanitizeLedger({
-    days: {
-      '2026-12-15': { tokens: 10, calls: 3 },
-      '2026-12-14': { tokens: 'x', calls: NaN },
+test('v4 sanitization drops out-of-window, future, impossible days and cleans session entries', () => {
+  const now = new Date(`${TODAY}T12:00:00`).getTime()
+  const old = new Date(`${day(-20)}T12:00:00`).getTime()
+  const input = {
+    version: 4,
+    sessions: {
+      keep: {
+        updatedAt: old,
+        maxSeq: 2,
+        days: {
+          [day(-6)]: { tokens: 1, success: 1, failure: 0 },
+          [day(1)]: { tokens: 50, success: 1, failure: 0 },
+          [day(-7)]: { tokens: 60, success: 1, failure: 0 },
+          '2026-02-30': { tokens: 70, success: 1, failure: 0 },
+          '9999-99-99': { tokens: 80, success: 1, failure: 0 },
+        },
+      },
+      'keep-meta-only': { updatedAt: now, maxSeq: 7, days: { [day(-20)]: { tokens: 4, success: 1, failure: 0 } } },
+      drop: { updatedAt: old, maxSeq: 1, days: { [day(-9)]: { tokens: 3, success: 1, failure: 0 } } },
+      'drop-no-days': { updatedAt: null, maxSeq: 1, days: {} },
+      'bad-entry': 'nope',
     },
-  })
-  assert.deepEqual(ledger.days, {
-    '2026-12-15': { tokens: 10, success: 3, failure: 0 },
-    '2026-12-14': { tokens: 0, success: 0, failure: 0 },
-  })
+  }
+  const ledger = sanitizeLedger(input, TODAY)
+  assert.deepEqual(Object.keys(ledger.sessions).sort(), ['keep', 'keep-meta-only'])
+  assert.deepEqual(Object.keys(ledger.sessions.keep.days), [day(-6)])
+  assert.deepEqual(ledger.sessions['keep-meta-only'].days, {})
+  assert.equal(ledger.sessions['keep-meta-only'].updatedAt, now)
+  assert.equal(ledger.sessions['keep-meta-only'].maxSeq, 7)
+  assert.deepEqual(ledger.days, { [day(-6)]: { tokens: 1, success: 1, failure: 0 } })
 })
 
-test('version-3 object days sanitize per field and garbage days drop', () => {
-  const ledger = sanitizeLedger({
-    days: {
-      '2026-12-15': { tokens: 10, success: 3, failure: 1 },
-      '2026-12-14': { tokens: 'x', success: NaN, failure: -1 },
-      '2026-12-13': 'nope',
-      '2026-12-12': [1, 2],
-      '2026-12-11': null,
-    },
-  })
-  assert.deepEqual(ledger.days, {
-    '2026-12-15': { tokens: 10, success: 3, failure: 1 },
-    '2026-12-14': { tokens: 0, success: 0, failure: 0 },
-  })
+test('v4 parse mode is legacy when legacyDays survives and v4 otherwise', () => {
+  const withLegacy = parseLedgerValue({
+    version: 4,
+    sessions: { s: { updatedAt: null, maxSeq: 3, days: { [TODAY]: { tokens: 10, success: 1, failure: 0 } } } },
+    legacyDays: { [TODAY]: { tokens: 20, success: 2, failure: 1 }, [day(1)]: { tokens: 999, success: 1, failure: 0 } },
+  }, TODAY)
+  assert.equal(withLegacy.mode, 'legacy')
+  assert.deepEqual(withLegacy.ledger.days[TODAY], { tokens: 30, success: 3, failure: 1 })
+  assert.equal(withLegacy.ledger.days[day(1)], undefined)
+  assert.deepEqual(withLegacy.ledger.legacyDays, { [TODAY]: { tokens: 20, success: 2, failure: 1 } })
+
+  const prunedLegacy = parseLedgerValue({
+    version: 4,
+    sessions: {},
+    legacyDays: { [day(-20)]: { tokens: 5, success: 1, failure: 0 } },
+  }, TODAY)
+  assert.equal(prunedLegacy.mode, 'v4')
+  assert.equal(prunedLegacy.ledger.legacyDays, undefined)
+  assert.deepEqual(prunedLegacy.ledger.days, {})
 })
 
-test('sanitizeLedger falls back to an empty ledger for garbage shapes', () => {
+test('corrupt v4 documents report corrupt and sanitize to empty', () => {
+  for (const bad of [
+    'not json',
+    '',
+    'null',
+    '[]',
+    '{"version":4}',
+    '{"version":4,"sessions":[]}',
+    '{"version":4,"sessions":{},"legacyDays":[]}',
+    '{"version":9,"sessions":{}}',
+    '{"version":1,"days":"no"}',
+  ]) {
+    assert.equal(parseLedgerDocument(bad, TODAY).mode, 'corrupt', bad)
+    assert.deepEqual(parseLedgerDocument(bad, TODAY).ledger, emptyLedger())
+  }
   for (const garbage of [null, undefined, 42, 'x', [], { days: 'no' }, { days: [1, 2] }]) {
-    assert.deepEqual(sanitizeLedger(garbage), { version: LEDGER_VERSION, days: {} })
+    assert.deepEqual(sanitizeLedger(garbage, TODAY), emptyLedger())
   }
 })
 
-test('pruneLedger keeps only the most recent maxDays calendar days', () => {
-  const ledger = {
+test('v1 numeric days migrate into legacyDays as tokens with zero calls', () => {
+  const parsed = parseLedgerValue({
+    version: 1,
+    days: { [TODAY]: 10, [day(-1)]: 'oops', [day(-2)]: -3, [day(-3)]: 1.5, [day(-20)]: 9, [day(1)]: 4 },
+  }, TODAY)
+  assert.equal(parsed.mode, 'legacy')
+  assert.equal(parsed.ledger.version, 4)
+  assert.deepEqual(parsed.ledger.sessions, {})
+  assert.deepEqual(parsed.ledger.legacyDays, {
+    [day(-3)]: { tokens: 1.5, success: 0, failure: 0 },
+    [TODAY]: { tokens: 10, success: 0, failure: 0 },
+  })
+  assert.deepEqual(parsed.ledger.days, parsed.ledger.legacyDays)
+})
+
+test('v2 {tokens, calls} days migrate calls to successes with zero failures', () => {
+  const parsed = parseLedgerValue({
+    version: 2,
+    days: {
+      [TODAY]: { tokens: 10, calls: 3 },
+      [day(-1)]: { tokens: 'x', calls: NaN },
+    },
+  }, TODAY)
+  assert.equal(parsed.mode, 'legacy')
+  assert.deepEqual(parsed.ledger.legacyDays, {
+    [day(-1)]: { tokens: 0, success: 0, failure: 0 },
+    [TODAY]: { tokens: 10, success: 3, failure: 0 },
+  })
+})
+
+test('v3 object days sanitize per field and drop garbage days', () => {
+  const parsed = parseLedgerValue({
     version: 3,
-    days: { '2026-12-11': 1, '2026-12-13': 3, '2026-12-12': 2, '2026-12-15': 5, '2026-12-14': 4 },
-  }
-  assert.deepEqual(pruneLedger(ledger, 2).days, { '2026-12-15': 5, '2026-12-14': 4 })
-  assert.deepEqual(pruneLedger(ledger, 0).days, {})
+    days: {
+      [TODAY]: { tokens: 10, success: 3, failure: 1 },
+      [day(-1)]: { tokens: 'x', success: NaN, failure: -1 },
+      [day(-2)]: 'nope',
+      [day(-3)]: [1, 2],
+      [day(-4)]: null,
+    },
+  }, TODAY)
+  assert.equal(parsed.mode, 'legacy')
+  assert.deepEqual(parsed.ledger.legacyDays, {
+    [day(-1)]: { tokens: 0, success: 0, failure: 0 },
+    [TODAY]: { tokens: 10, success: 3, failure: 1 },
+  })
 })
 
-test('recording prunes the ledger to the 8 most recent days by default', () => {
+test('a version-without-days old document migrates; missing window data still needs rebuild', () => {
+  const parsed = parseLedgerDocument(JSON.stringify({ days: { [TODAY]: 7 } }), TODAY)
+  assert.equal(parsed.mode, 'legacy')
+  assert.deepEqual(parsed.ledger.legacyDays, { [TODAY]: { tokens: 7, success: 0, failure: 0 } })
+  assert.deepEqual(deserializeLedger(JSON.stringify({ days: { [TODAY]: 7 } }), TODAY), parsed.ledger)
+})
+
+test('serializeLedger writes only v4 fields, excludes derived days, and includes legacyDays only when present', () => {
+  const clean = parseLedgerValue({
+    version: 4,
+    sessions: { s: { updatedAt: null, maxSeq: 1, days: { [TODAY]: { tokens: 5, success: 1, failure: 0 } } } },
+  }, TODAY).ledger
+  const raw = JSON.parse(serializeLedger(clean))
+  assert.deepEqual(Object.keys(raw).sort(), ['sessions', 'version'])
+  assert.equal(raw.version, 4)
+  assert.equal(raw.days, undefined)
+  assert.deepEqual(deserializeLedger(serializeLedger(clean), TODAY), clean)
+
+  const legacy = parseLedgerValue({ version: 3, days: { [TODAY]: { tokens: 8, success: 2, failure: 0 } } }, TODAY).ledger
+  const rawLegacy = JSON.parse(serializeLedger(legacy))
+  assert.deepEqual(Object.keys(rawLegacy).sort(), ['legacyDays', 'sessions', 'version'])
+  assert.deepEqual(deserializeLedger(serializeLedger(legacy), TODAY), legacy)
+})
+
+test('aggregateDays equals the sum of legacyDays and every session partition', () => {
+  const sessions = {
+    a: { updatedAt: null, maxSeq: 1, days: { [TODAY]: { tokens: 1, success: 1, failure: 0 }, [day(-1)]: { tokens: 2, success: 0, failure: 1 } } },
+    b: { updatedAt: null, maxSeq: 2, days: { [TODAY]: { tokens: 3, success: 0, failure: 0 } } },
+  }
+  const legacy = { [TODAY]: { tokens: 10, success: 2, failure: 0 }, [day(-2)]: { tokens: 4, success: 1, failure: 1 } }
+  assert.deepEqual(aggregateDays(sessions, legacy, TODAY), {
+    [day(-2)]: { tokens: 4, success: 1, failure: 1 },
+    [day(-1)]: { tokens: 2, success: 0, failure: 1 },
+    [TODAY]: { tokens: 14, success: 3, failure: 0 },
+  })
+})
+
+test('replaceSessionPartition subtracts the old partition and adds the new one', () => {
   let ledger = emptyLedger()
-  const now = new Date()
-  for (let index = 0; index < 10; index += 1) {
-    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - index)
-    ledger = recordUsage(ledger, localDateKey(day), index + 1, 1, 0)
-  }
-  const keys = Object.keys(ledger.days).sort()
-  assert.equal(keys.length, 8)
-  assert.equal(keys[0], localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7)))
-  assert.equal(keys[7], localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate())))
+  ledger = replaceSessionPartition(ledger, 'a', {
+    updatedAt: 100,
+    maxSeq: 2,
+    days: { [TODAY]: { tokens: 10, success: 1, failure: 0 }, [day(-1)]: { tokens: 5, success: 0, failure: 1 } },
+  }, TODAY)
+  ledger = replaceSessionPartition(ledger, 'b', {
+    updatedAt: 200,
+    maxSeq: 1,
+    days: { [TODAY]: { tokens: 4, success: 1, failure: 0 } },
+  }, TODAY)
+  ledger = replaceSessionPartition(ledger, 'a', {
+    updatedAt: 300,
+    maxSeq: 5,
+    days: { [TODAY]: { tokens: 20, success: 2, failure: 1 } },
+  }, TODAY)
+  assert.deepEqual(ledger.days[TODAY], { tokens: 24, success: 3, failure: 1 })
+  assert.equal(ledger.days[day(-1)], undefined)
+  assert.deepEqual(ledger.sessions.a, {
+    updatedAt: 300,
+    maxSeq: 5,
+    days: { [TODAY]: { tokens: 20, success: 2, failure: 1 } },
+  })
+  assert.deepEqual(ledger.days, aggregateDays(ledger.sessions, ledger.legacyDays, TODAY))
 })
 
-test('deserializeLedger repairs corrupted text instead of throwing', () => {
-  assert.deepEqual(deserializeLedger('not json at all'), { version: LEDGER_VERSION, days: {} })
-  assert.deepEqual(deserializeLedger(''), { version: LEDGER_VERSION, days: {} })
-  assert.deepEqual(
-    deserializeLedger('{"days":{"2026-12-15":7}}'),
-    { version: 3, days: { '2026-12-15': { tokens: 7, success: 0, failure: 0 } } },
-  )
+test('replaceSessionPartition removes a partition and keeps legacy/other contributions', () => {
+  const withLegacy = parseLedgerValue({
+    version: 4,
+    sessions: { a: { updatedAt: null, maxSeq: 1, days: { [TODAY]: { tokens: 2, success: 1, failure: 0 } } } },
+    legacyDays: { [TODAY]: { tokens: 10, success: 1, failure: 0 } },
+  }, TODAY).ledger
+  const removed = replaceSessionPartition(withLegacy, 'a', null, TODAY)
+  assert.deepEqual(removed.sessions, {})
+  assert.deepEqual(removed.days[TODAY], { tokens: 10, success: 1, failure: 0 })
+  assert.deepEqual(removed.legacyDays, { [TODAY]: { tokens: 10, success: 1, failure: 0 } })
 })
 
-test('serializeLedger / deserializeLedger round-trips tokens, success and failure', () => {
-  const ledger = recordUsage(recordUsage(emptyLedger(), '2026-12-15', 7, 2, 1), '2026-12-14', 3, 1, 0)
-  assert.deepEqual(deserializeLedger(serializeLedger(ledger)), ledger)
+test('updateSessionMeta changes only updatedAt/maxSeq and returns the same ledger when unchanged', () => {
+  const ledger = replaceSessionPartition(emptyLedger(), 'a', {
+    updatedAt: 10,
+    maxSeq: 1,
+    days: { [TODAY]: { tokens: 5, success: 1, failure: 0 } },
+  }, TODAY)
+  const next = updateSessionMeta(ledger, 'a', { updatedAt: 20, maxSeq: 8 })
+  assert.deepEqual(next.sessions.a, {
+    updatedAt: 20,
+    maxSeq: 8,
+    days: { [TODAY]: { tokens: 5, success: 1, failure: 0 } },
+  })
+  assert.equal(next.days, ledger.days)
+  assert.equal(updateSessionMeta(next, 'a', { updatedAt: 20, maxSeq: 8 }), next)
+  assert.equal(updateSessionMeta(next, 'missing', { updatedAt: 1, maxSeq: 1 }), next)
+})
+
+test('applyLiveUsage creates a session partition, updates aggregate and advances maxSeq', () => {
+  const at = new Date(`${TODAY}T09:00:00`)
+  let ledger = emptyLedger()
+  ledger = applyLiveUsage(ledger, { sessionId: 's1', seq: 2, tokens: 10, success: 1, failure: 0, at }, TODAY)
+  assert.deepEqual(ledger.sessions.s1, {
+    updatedAt: null,
+    maxSeq: 2,
+    days: { [TODAY]: { tokens: 10, success: 1, failure: 0 } },
+  })
+  ledger = applyLiveUsage(ledger, { sessionId: 's1', seq: 1, tokens: 0, success: 0, failure: 1, at }, TODAY)
+  assert.equal(ledger.sessions.s1.maxSeq, 2) // never moves backwards
+  ledger = applyLiveUsage(ledger, { sessionId: 's1', seq: 7, tokens: 0, success: 1, failure: 0, at }, TODAY)
+  assert.equal(ledger.sessions.s1.maxSeq, 7)
+  ledger = applyLiveUsage(ledger, { sessionId: 's1', seq: null, tokens: 0, success: 1, failure: 0, at }, TODAY)
+  assert.equal(ledger.sessions.s1.maxSeq, 7)
+  assert.deepEqual(ledger.days[TODAY], { tokens: 10, success: 3, failure: 1 })
+  assert.deepEqual(ledger.days, aggregateDays(ledger.sessions, ledger.legacyDays, TODAY))
+})
+
+test('applyLiveUsage uses the synthetic partition for missing ids, and drops out-of-window days', () => {
+  const at = new Date(`${TODAY}T09:00:00`)
+  let ledger = emptyLedger()
+  ledger = applyLiveUsage(ledger, { sessionId: null, seq: null, tokens: 7, success: 1, failure: 0, at }, TODAY)
+  assert.deepEqual(Object.keys(ledger.sessions), [SYNTHETIC_SESSION_ID])
+  assert.equal(ledger.sessions[SYNTHETIC_SESSION_ID].updatedAt, null)
+  assert.equal(ledger.days[TODAY].tokens, 7)
+
+  const oldAt = new Date(`${day(-10)}T09:00:00`)
+  const before = ledger
+  ledger = applyLiveUsage(ledger, { sessionId: 's', seq: 1, tokens: 50, success: 1, failure: 0, at: oldAt }, TODAY)
+  assert.equal(ledger, before)
+  // zero/negative totals are ignored
+  const noop = applyLiveUsage(ledger, { sessionId: 's', seq: 1, tokens: 0, success: 0, failure: 0, at }, TODAY)
+  assert.equal(noop, ledger)
+})
+
+test('applyLiveUsage dedupeSeq makes direct live updates idempotent for already-seen sequence numbers', () => {
+  const at = new Date(`${TODAY}T09:00:00`)
+  let ledger = emptyLedger()
+  ledger = applyLiveUsage(ledger, { sessionId: 's', seq: 2, tokens: 10, success: 1, failure: 0, at }, TODAY, { dedupeSeq: true })
+  const duplicate = applyLiveUsage(ledger, { sessionId: 's', seq: 2, tokens: 10, success: 1, failure: 0, at }, TODAY, { dedupeSeq: true })
+  assert.equal(duplicate, ledger)
+  const older = applyLiveUsage(ledger, { sessionId: 's', seq: 1, tokens: 0, success: 0, failure: 1, at }, TODAY, { dedupeSeq: true })
+  assert.equal(older, ledger)
+  const next = applyLiveUsage(ledger, { sessionId: 's', seq: 3, tokens: 5, success: 0, failure: 1, at }, TODAY, { dedupeSeq: true })
+  assert.deepEqual(next.days[TODAY], { tokens: 15, success: 1, failure: 1 })
+  assert.equal(next.sessions.s.maxSeq, 3)
+  // pending-style callers leave dedupeSeq off: an unadopted older seq still applies
+  const noDedupe = applyLiveUsage(next, { sessionId: 's', seq: 1, tokens: 0, success: 1, failure: 0, at }, TODAY)
+  assert.deepEqual(noDedupe.days[TODAY], { tokens: 15, success: 2, failure: 1 })
+})
+
+test('applyPendingEvents skips only adopted snapshots at or below their maxSeq and applies everything else', () => {
+  const at = new Date(`${TODAY}T09:00:00`)
+  let ledger = emptyLedger()
+  ledger = replaceSessionPartition(ledger, 'adopted', {
+    updatedAt: 1,
+    maxSeq: 10,
+    days: { [TODAY]: { tokens: 100, success: 2, failure: 0 } },
+  }, TODAY)
+  ledger = replaceSessionPartition(ledger, 'old', {
+    updatedAt: 1,
+    maxSeq: 10,
+    days: { [TODAY]: { tokens: 5, success: 1, failure: 0 } },
+  }, TODAY)
+  const pending = [
+    { sessionId: 'adopted', seq: 5, tokens: 70, success: 1, failure: 0, at }, // skip
+    { sessionId: 'adopted', seq: 10, tokens: 10, success: 1, failure: 0, at }, // skip (<=)
+    { sessionId: 'adopted', seq: 11, tokens: 30, success: 1, failure: 0, at }, // apply
+    { sessionId: 'adopted', seq: null, tokens: 0, success: 0, failure: 1, at }, // apply
+    { sessionId: 'old', seq: 3, tokens: 11, success: 1, failure: 0, at }, // unadopted: apply
+    { sessionId: 'new', seq: 1, tokens: 13, success: 1, failure: 0, at }, // new session
+    { sessionId: null, seq: 4, tokens: 17, success: 1, failure: 0, at }, // synthetic
+  ]
+  const merged = applyPendingEvents(ledger, pending, { adopted: 10 }, TODAY)
+  assert.equal(merged.changed, true)
+  assert.deepEqual(merged.ledger.days[TODAY], {
+    tokens: 100 + 5 + 30 + 11 + 13 + 17,
+    success: 2 + 1 + 1 + 1 + 1 + 1,
+    failure: 1,
+  })
+  assert.equal(merged.ledger.sessions.new.updatedAt, null)
+  assert.equal(merged.ledger.sessions.new.maxSeq, 1)
+  assert.deepEqual(merged.ledger.days, aggregateDays(merged.ledger.sessions, merged.ledger.legacyDays, TODAY))
+
+  // adopted snapshot with maxSeq null cannot dedupe any seq
+  const nullAdopt = applyPendingEvents(ledger, [{ sessionId: 'old', seq: 2, tokens: 3, success: 1, failure: 0, at }], { old: null }, TODAY)
+  assert.equal(nullAdopt.ledger.days[TODAY].tokens, 5 + 100 + 3)
+})
+
+test('applyPendingEvents dedupes only events inside the adopted snapshot fold window', () => {
+  const ledger = replaceSessionPartition(emptyLedger(), 'adopted', {
+    updatedAt: 1,
+    maxSeq: 10,
+    days: { [TODAY]: { tokens: 100, success: 2, failure: 0 } },
+  }, TODAY)
+  const nextDay = day(1)
+  const yesterdayLate = new Date(`${TODAY}T23:59:00`)
+  const afterMidnight = new Date(`${nextDay}T00:00:05`)
+  const oldWindow = { fromKey: day(-6), toKey: TODAY }
+  const pending = [
+    // seq <= snapshot maxSeq, but the event's local day is outside the
+    // snapshot fold window [today-6, today] -> must be applied
+    { sessionId: 'adopted', seq: 10, tokens: 5, success: 1, failure: 0, at: afterMidnight },
+    // same seq, inside the snapshot window -> already folded, skip
+    { sessionId: 'adopted', seq: 10, tokens: 7, success: 1, failure: 0, at: yesterdayLate },
+    // seq > maxSeq on the new day -> apply
+    { sessionId: 'adopted', seq: 11, tokens: 3, success: 1, failure: 0, at: afterMidnight },
+  ]
+  const merged = applyPendingEvents(ledger, pending, { adopted: 10 }, nextDay, oldWindow)
+  assert.deepEqual(merged.ledger.days[TODAY], { tokens: 100, success: 2, failure: 0 })
+  assert.deepEqual(merged.ledger.days[nextDay], { tokens: 8, success: 2, failure: 0 })
+  assert.deepEqual(merged.ledger.days, aggregateDays(merged.ledger.sessions, merged.ledger.legacyDays, nextDay))
+
+  // omitted window falls back to the display window ending at todayKey
+  const fallback = applyPendingEvents(ledger, [pending[0]], { adopted: 10 }, nextDay)
+  assert.deepEqual(fallback.ledger.days[nextDay], undefined)
+  assert.equal(fallback.changed, false)
+})
+
+test('adoptSessionMap replaces sessions, clears legacy by default, preserves synthetic', () => {
+  const at = new Date(`${TODAY}T09:00:00`)
+  let ledger = applyLiveUsage(emptyLedger(), { sessionId: null, seq: null, tokens: 9, success: 1, failure: 0, at }, TODAY)
+  ledger = replaceSessionPartition(ledger, 'old', {
+    updatedAt: 1,
+    maxSeq: 1,
+    days: { [TODAY]: { tokens: 50, success: 2, failure: 0 } },
+  }, TODAY)
+  ledger = parseLedgerValue({
+    version: 4,
+    sessions: ledger.sessions,
+    legacyDays: { [TODAY]: { tokens: 100, success: 1, failure: 0 } },
+  }, TODAY).ledger
+  const next = adoptSessionMap(ledger, {
+    fresh: { updatedAt: 2, maxSeq: 3, days: { [TODAY]: { tokens: 20, success: 1, failure: 0 } } },
+  }, undefined, TODAY)
+  assert.deepEqual(Object.keys(next.sessions).sort(), [SYNTHETIC_SESSION_ID, 'fresh'].sort())
+  assert.equal(next.legacyDays, undefined)
+  assert.deepEqual(next.days[TODAY], { tokens: 29, success: 2, failure: 0 })
+  assert.deepEqual(next.days, aggregateDays(next.sessions, next.legacyDays, TODAY))
+})
+
+test('todayTotals/todayTokens return zeros for missing or garbage buckets', () => {
+  const ledger = { version: 4, days: { [TODAY]: { tokens: 12, success: 2, failure: 1 } } }
+  assert.deepEqual(todayTotals(ledger, TODAY), { tokens: 12, success: 2, failure: 1 })
+  assert.equal(todayTokens(ledger, TODAY), 12)
+  assert.deepEqual(todayTotals(ledger, day(1)), { tokens: 0, success: 0, failure: 0 })
+  assert.deepEqual(todayTotals(null, TODAY), { tokens: 0, success: 0, failure: 0 })
 })

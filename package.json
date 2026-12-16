@@ -1,9 +1,9 @@
 {
   "name": "dsh-today-tokens",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "在 Web GUI 侧边栏底部「更多」菜单上方显示今日 tokens 用量与请求次数（成功/失败），点击弹出用量仪表盘（含近 7 日柱线双轴图表与明细表）；每次宿主启动都重扫最近 7 天的会话日志回填（排除 fork 继承事件），之后实时累加，按本地日归零，收起态仅显示 token 数值。 · Today's token usage and request count above the sidebar account menu, with a click-to-open usage dashboard including a 7-day bar/line chart and a details table; the last 7 days are re-backfilled from session logs on every host startup.",
+  "description": "在 Web GUI 侧边栏底部「更多」菜单上方显示今日 tokens 用量与请求次数（成功/失败），点击弹出用量仪表盘（含近 7 日柱线双轴图表与明细表）；账本按会话分区持久化，启动后在后台增量对账最近 7 天会话日志（排除 fork 继承事件、失败按会话保留旧数据并重试），之后实时累加，按本地日归零，收起态仅显示 token 数值。 · Today's token usage and request count above the sidebar account menu, with a click-to-open usage dashboard including a 7-day bar/line chart and a details table; the ledger is persisted per session and incrementally reconciled in the background against the last 7 days of session logs (fork-inherited events excluded; failed sessions keep their old partition and retry).",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

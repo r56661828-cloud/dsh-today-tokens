@@ -1,15 +1,27 @@
 /**
- * Pure ledger math for the today-tokens bundle: no IO, no timers, no host
- * services. Everything here is a plain function over plain values so the
- * host store and the tests can drive them directly.
+ * Pure ledger state for the today-tokens bundle: no IO, no timers, no host
+ * services. The durable document is a per-session materialized view:
+ *
+ *   { version: 4, sessions: { [id]: { updatedAt, maxSeq, days } }, legacyDays? }
+ *
+ * `days` is never persisted; it is always derived as the sum of every session
+ * partition (plus `legacyDays` while a pre-v4 ledger is waiting for its one
+ * full rebuild). Everything here is a plain function over plain values so the
+ * store, the reconciler and the tests can drive them directly.
  * @module dsh-today-tokens/host/ledger
  */
 
 /** Current ledger document version. */
-export const LEDGER_VERSION = 3
+export const LEDGER_VERSION = 4
 
-/** How many recent calendar days survive a flush (a full 7-day window plus headroom). */
-export const MAX_LEDGER_DAYS = 8
+/** Number of local calendar days shown and retained (today-6 .. today). */
+export const RECENT_DAYS = 7
+
+/**
+ * Partition used for live usage that carries no usable session id. It is not
+ * a real session log, so a full rebuild carries it over instead of dropping it.
+ */
+export const SYNTHETIC_SESSION_ID = 'synthetic:live'
 
 /**
  * The local calendar day of a date, as `YYYY-MM-DD`.
@@ -25,7 +37,33 @@ export function localDateKey(date = new Date()) {
 }
 
 /**
- * Shift a `YYYY-MM-DD` calendar key by whole local calendar days.
+ * Parse a `YYYY-MM-DD` key into its real calendar parts.
+ * @param key - candidate day key.
+ * @returns `{ year, month, day }`, or `null` for a malformed or impossible date.
+ */
+function parseDayKey(key) {
+  if (typeof key !== 'string') return null
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key)
+  if (match === null) return null
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const probe = new Date(0)
+  probe.setUTCHours(0, 0, 0, 0)
+  probe.setUTCFullYear(year, month - 1, day)
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) {
+    return null
+  }
+  return { year, month, day }
+}
+
+/** Whether a value is a real `YYYY-MM-DD` calendar key. */
+export function isDayKey(key) {
+  return parseDayKey(key) !== null
+}
+
+/**
+ * Shift a real `YYYY-MM-DD` calendar key by whole local calendar days.
  *
  * The arithmetic runs on UTC day boundaries, so daylight-saving changes can
  * never repeat or skip a calendar day: a day key is a date, not an instant.
@@ -34,17 +72,55 @@ export function localDateKey(date = new Date()) {
  * @returns the shifted key, or `null` when the input is not a real day key.
  */
 export function shiftDateKey(dateKey, delta) {
-  if (!isDayKey(dateKey)) return null
+  const parts = parseDayKey(dateKey)
+  if (parts === null) return null
   const step = typeof delta === 'number' && Number.isInteger(delta) ? delta : NaN
-  if (Number.isNaN(step)) return null
-  const year = Number(dateKey.slice(0, 4))
-  const month = Number(dateKey.slice(5, 7))
-  const day = Number(dateKey.slice(8, 10))
-  const base = new Date(Date.UTC(year, month - 1, day))
-  // Date.UTC normalizes impossible dates (e.g. 2026-02-30): reject them.
-  if (base.getUTCFullYear() !== year || base.getUTCMonth() !== month - 1 || base.getUTCDate() !== day) return null
+  if (!Number.isFinite(step)) return null
+  const base = new Date(0)
+  base.setUTCHours(0, 0, 0, 0)
+  base.setUTCFullYear(parts.year, parts.month - 1, parts.day)
   const shifted = new Date(base.getTime() + step * 86400000)
-  return `${String(shifted.getUTCFullYear()).padStart(4, '0')}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`
+  if (Number.isNaN(shifted.getTime())) return null
+  const year = shifted.getUTCFullYear()
+  if (year < 0 || year > 9999) return null
+  return `${String(year).padStart(4, '0')}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`
+}
+
+/**
+ * The inclusive display/retention window ending on `todayKey`.
+ * @param todayKey - local today (`YYYY-MM-DD`); defaults to the local today.
+ * @returns `{ fromKey, toKey }`, or `null` when `todayKey` is not a real day.
+ */
+export function windowBounds(todayKey = localDateKey()) {
+  if (!isDayKey(todayKey)) return null
+  const fromKey = shiftDateKey(todayKey, -(RECENT_DAYS - 1))
+  return fromKey === null ? null : { fromKey, toKey: todayKey }
+}
+
+/**
+ * The `RECENT_DAYS` window keys, oldest first.
+ * @param todayKey - local today (`YYYY-MM-DD`).
+ * @returns an array of day keys (empty when `todayKey` is unusable).
+ */
+export function recentWindowKeys(todayKey = localDateKey()) {
+  const bounds = windowBounds(todayKey)
+  if (bounds === null) return []
+  const keys = []
+  for (let offset = 0; offset < RECENT_DAYS; offset += 1) {
+    keys.push(shiftDateKey(bounds.fromKey, offset))
+  }
+  return keys
+}
+
+/**
+ * Whether a day key is a real day inside `[today-6, today]`.
+ * @param dateKey - candidate day key.
+ * @param todayKey - local today (`YYYY-MM-DD`).
+ */
+export function isInWindow(dateKey, todayKey = localDateKey()) {
+  const bounds = windowBounds(todayKey)
+  if (bounds === null || !isDayKey(dateKey)) return false
+  return dateKey >= bounds.fromKey && dateKey <= bounds.toKey
 }
 
 /**
@@ -66,7 +142,7 @@ export function usageTokens(usage) {
 }
 
 /**
- * The today totals one session event contributes.
+ * The totals one session event contributes.
  *
  * `assistant/message` is a success (usage optional, tokens then zero);
  * `assistant/attempt` is one failure — the retry event types that ride along
@@ -106,30 +182,34 @@ export function eventTotals(type, data) {
   }
 }
 
-/**
- * A fresh, empty ledger document.
- * @returns `{ version, days }`.
- */
+/** A fresh, empty ledger document. */
 export function emptyLedger() {
-  return { version: LEDGER_VERSION, days: {} }
+  return { version: LEDGER_VERSION, sessions: {}, days: {} }
 }
 
-/**
- * A fresh, empty calendar-day total.
- * @returns `{ tokens: 0, success: 0, failure: 0 }`.
- */
+/** A fresh, empty calendar-day total. */
 export function emptyDay() {
   return { tokens: 0, success: 0, failure: 0 }
 }
 
-/** Whether a string is a `YYYY-MM-DD` calendar key. */
-export function isDayKey(key) {
-  return typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key)
-}
-
-/** Whether a value is an acceptable token or counter amount. */
+/** Whether a value is a finite non-negative counter/token amount. */
 function isAmount(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+/** Whether a value is a plain object (not null, not an array). */
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Own-property check that is safe for arbitrary keys. */
+function hasOwn(object, key) {
+  return isPlainObject(object) && Object.prototype.hasOwnProperty.call(object, key)
+}
+
+/** Keys that would corrupt a plain object if assigned as properties. */
+function isUnsafeKey(key) {
+  return key === '__proto__' || key === 'constructor' || key === 'prototype'
 }
 
 /**
@@ -142,7 +222,7 @@ function isAmount(value) {
  */
 function sanitizeDay(value) {
   if (typeof value === 'number') return isAmount(value) ? { tokens: value, success: 0, failure: 0 } : null
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  if (!isPlainObject(value)) return null
   const tokens = isAmount(value.tokens) ? value.tokens : 0
   if (isAmount(value.success) || isAmount(value.failure)) {
     return {
@@ -155,87 +235,408 @@ function sanitizeDay(value) {
 }
 
 /**
- * Repair an arbitrary value into a valid ledger: unknown shapes fall back to
- * empty, malformed keys or amounts are dropped, and only the most recent
- * `maxDays` calendar days survive.
- * @param value - anything (typically a parsed ledger file).
- * @param maxDays - recent days to keep.
- * @returns a valid ledger document.
+ * Sanitize a day map, keeping only real window days with valid values.
+ * @param days - raw day map, anything.
+ * @param todayKey - local today.
+ * @returns a fresh day map (never the input).
  */
-export function sanitizeLedger(value, maxDays = MAX_LEDGER_DAYS) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return emptyLedger()
-  const days = value.days
-  if (days === null || typeof days !== 'object' || Array.isArray(days)) return emptyLedger()
+function sanitizeDayMap(days, todayKey) {
   const cleaned = {}
+  if (!isPlainObject(days)) return cleaned
   for (const key of Object.keys(days)) {
-    if (!isDayKey(key)) continue
+    if (!isInWindow(key, todayKey)) continue
     const day = sanitizeDay(days[key])
     if (day !== null) cleaned[key] = day
   }
-  return pruneLedger({ version: LEDGER_VERSION, days: cleaned }, maxDays)
+  return cleaned
 }
 
 /**
- * Drop every day but the most recent `maxDays`.
- * @param ledger - ledger document.
- * @param maxDays - recent days to keep.
- * @returns a pruned ledger (the input is not mutated).
+ * Normalize one v4 session partition and drop entries with neither window
+ * days nor an updatedAt inside the window.
+ * @param value - raw session entry.
+ * @param todayKey - local today.
+ * @returns `{ updatedAt, maxSeq, days }`, or `null` when the entry is cleaned.
  */
-export function pruneLedger(ledger, maxDays = MAX_LEDGER_DAYS) {
-  const keys = Object.keys(ledger.days).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
-  const keep = new Set(keys.slice(0, Math.max(0, maxDays)))
-  const days = {}
-  for (const key of Object.keys(ledger.days)) {
-    if (keep.has(key)) days[key] = ledger.days[key]
+function normalizeSessionEntry(value, todayKey) {
+  if (!isPlainObject(value)) return null
+  const days = sanitizeDayMap(value.days, todayKey)
+  const updatedAt = typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt)
+    ? value.updatedAt
+    : null
+  const maxSeq = typeof value.maxSeq === 'number' && Number.isFinite(value.maxSeq) && value.maxSeq >= 0
+    ? value.maxSeq
+    : null
+  let updatedInWindow = false
+  if (updatedAt !== null) {
+    const date = new Date(updatedAt)
+    updatedInWindow = !Number.isNaN(date.getTime()) && isInWindow(localDateKey(date), todayKey)
   }
-  return { version: LEDGER_VERSION, days }
+  if (Object.keys(days).length === 0 && !updatedInWindow) return null
+  return { updatedAt, maxSeq, days }
 }
 
 /**
- * Add one usage event's totals to a calendar day.
- * @param ledger - ledger document.
- * @param dateKey - `YYYY-MM-DD` bucket.
- * @param tokens - the event's token count.
- * @param success - how many successful calls this record stands for (default 0).
- * @param failure - how many failed calls this record stands for (default 0).
- * @returns a new ledger; a day key that is invalid or an increment with no
- *   acceptable amount returns the input unchanged.
+ * Sanitize a v4 sessions map.
+ * @param sessions - raw sessions object.
+ * @param todayKey - local today.
  */
-export function recordUsage(ledger, dateKey, tokens, success = 0, failure = 0) {
-  if (!isDayKey(dateKey)) return ledger
-  const tokenInc = isAmount(tokens) ? tokens : 0
-  const successInc = isAmount(success) ? success : 0
-  const failureInc = isAmount(failure) ? failure : 0
-  if (tokenInc === 0 && successInc === 0 && failureInc === 0) return ledger
-  const stored = sanitizeDay(ledger.days[dateKey])
-  const day = stored === null ? emptyDay() : stored
+function sanitizeSessionsMap(sessions, todayKey) {
+  const cleaned = {}
+  if (!isPlainObject(sessions)) return cleaned
+  for (const id of Object.keys(sessions)) {
+    if (id === '' || isUnsafeKey(id)) continue
+    const entry = normalizeSessionEntry(sessions[id], todayKey)
+    if (entry !== null) cleaned[id] = entry
+  }
+  return cleaned
+}
+
+/** Sort day-map keys for deterministic serialization. */
+function sortedDays(days) {
+  const out = {}
+  for (const key of Object.keys(days).sort()) out[key] = days[key]
+  return out
+}
+
+/**
+ * Derive the aggregate day totals from every session partition and the
+ * optional legacy day map. This is the one place the `days` invariant is
+ * defined: `days = legacyDays + Σ sessions[*].days` (window dates only).
+ * @param sessions - v4 session map.
+ * @param legacyDays - optional pre-v4 aggregate day map.
+ * @param todayKey - local today.
+ * @returns aggregate `{ 'YYYY-MM-DD': { tokens, success, failure } }`.
+ */
+export function aggregateDays(sessions, legacyDays, todayKey = localDateKey()) {
+  const days = {}
+  const addMap = (dayMap) => {
+    if (!isPlainObject(dayMap)) return
+    for (const key of Object.keys(dayMap)) {
+      if (!isInWindow(key, todayKey)) continue
+      const day = sanitizeDay(dayMap[key])
+      if (day === null) continue
+      const bucket = days[key] || emptyDay()
+      days[key] = {
+        tokens: bucket.tokens + day.tokens,
+        success: bucket.success + day.success,
+        failure: bucket.failure + day.failure,
+      }
+    }
+  }
+  addMap(legacyDays)
+  if (isPlainObject(sessions)) {
+    for (const id of Object.keys(sessions)) {
+      const entry = sessions[id]
+      if (isPlainObject(entry)) addMap(entry.days)
+    }
+  }
+  return sortedDays(days)
+}
+
+/**
+ * Build a canonical in-memory ledger from sanitized sessions and optional
+ * legacy days, deriving its aggregate `days`.
+ * @param sessions - sanitized session map.
+ * @param legacyDays - optional sanitized legacy day map.
+ * @param todayKey - local today.
+ */
+function buildLedger(sessions, legacyDays, todayKey) {
+  const hasLegacy = isPlainObject(legacyDays) && Object.keys(legacyDays).length > 0
+  const ledger = {
+    version: LEDGER_VERSION,
+    sessions: isPlainObject(sessions) ? sessions : {},
+    days: aggregateDays(sessions, hasLegacy ? legacyDays : undefined, todayKey),
+  }
+  if (hasLegacy) ledger.legacyDays = legacyDays
+  return ledger
+}
+
+/**
+ * Parse a decoded ledger value into a canonical state plus how the host
+ * should reconcile it.
+ * @param value - parsed JSON value, anything.
+ * @param todayKey - local today.
+ * @returns `{ mode: 'v4'|'legacy'|'corrupt', ledger }`.
+ */
+export function parseLedgerValue(value, todayKey = localDateKey()) {
+  const today = isDayKey(todayKey) ? todayKey : localDateKey()
+  const empty = emptyLedger()
+  if (!isPlainObject(value)) return { mode: 'corrupt', ledger: empty }
+
+  if (value.version === LEDGER_VERSION) {
+    if (!isPlainObject(value.sessions)) return { mode: 'corrupt', ledger: empty }
+    if (value.legacyDays !== undefined && !isPlainObject(value.legacyDays)) {
+      return { mode: 'corrupt', ledger: empty }
+    }
+    const sessions = sanitizeSessionsMap(value.sessions, today)
+    const legacyDays = value.legacyDays !== undefined ? sanitizeDayMap(value.legacyDays, today) : {}
+    const hasLegacy = Object.keys(legacyDays).length > 0
+    const ledger = buildLedger(sessions, hasLegacy ? legacyDays : undefined, today)
+    return { mode: hasLegacy ? 'legacy' : 'v4', ledger }
+  }
+
+  const legacyVersion = value.version === 1 || value.version === 2 || value.version === 3
+    || (value.version === undefined && isPlainObject(value.days))
+  if (legacyVersion) {
+    if (!isPlainObject(value.days)) return { mode: 'corrupt', ledger: empty }
+    const legacyDays = sanitizeDayMap(value.days, today)
+    const hasLegacy = Object.keys(legacyDays).length > 0
+    const ledger = buildLedger({}, hasLegacy ? legacyDays : undefined, today)
+    return { mode: 'legacy', ledger }
+  }
+  return { mode: 'corrupt', ledger: empty }
+}
+
+/**
+ * Repair an arbitrary value into a canonical v4 ledger: unknown shapes fall
+ * back to empty, malformed keys/amounts are dropped, and only the recent
+ * window ending today survives.
+ * @param value - anything (typically a parsed ledger file).
+ * @param todayKey - local today.
+ * @returns a valid v4 ledger document.
+ */
+export function sanitizeLedger(value, todayKey = localDateKey()) {
+  return parseLedgerValue(value, todayKey).ledger
+}
+
+/**
+ * Replace one session's partition atomically and keep the aggregate days in
+ * sync by subtracting the old partition's days and adding the new ones.
+ * @param ledger - current v4 ledger.
+ * @param sessionId - session partition key (empty falls back to synthetic).
+ * @param entry - new `{ updatedAt, maxSeq, days }` entry, or `null` to remove.
+ * @param todayKey - local today.
+ * @returns a new ledger; the input is not mutated.
+ */
+export function replaceSessionPartition(ledger, sessionId, entry, todayKey = localDateKey()) {
+  const today = isDayKey(todayKey) ? todayKey : localDateKey()
+  const source = isPlainObject(ledger) ? ledger : emptyLedger()
+  const id = typeof sessionId === 'string' && sessionId !== '' && !isUnsafeKey(sessionId)
+    ? sessionId
+    : SYNTHETIC_SESSION_ID
+  const sessions = { ...(isPlainObject(source.sessions) ? source.sessions : {}) }
+  const old = hasOwn(sessions, id) ? sessions[id] : null
+  const normalized = normalizeSessionEntry(entry, today)
+  if (normalized === null) delete sessions[id]
+  else sessions[id] = normalized
+
+  const days = { ...(isPlainObject(source.days) ? source.days : {}) }
+  const adjust = (dayMap, sign) => {
+    if (!isPlainObject(dayMap)) return
+    for (const key of Object.keys(dayMap)) {
+      if (!isInWindow(key, today)) continue
+      const day = sanitizeDay(dayMap[key])
+      if (day === null) continue
+      const bucket = isPlainObject(days[key]) ? { ...days[key] } : emptyDay()
+      bucket.tokens += sign * day.tokens
+      bucket.success += sign * day.success
+      bucket.failure += sign * day.failure
+      days[key] = bucket
+    }
+  }
+  adjust(old === null ? null : old.days, -1)
+  adjust(normalized === null ? null : normalized.days, 1)
+
+  for (const key of Object.keys(days)) {
+    if (!isInWindow(key, today)) {
+      delete days[key]
+      continue
+    }
+    const kept = normalized !== null && hasOwn(normalized.days, key)
+      || isPlainObject(source.legacyDays) && hasOwn(source.legacyDays, key)
+      || Object.keys(sessions).some((otherId) => {
+        if (otherId === id) return false
+        const other = sessions[otherId]
+        return isPlainObject(other) && isPlainObject(other.days) && hasOwn(other.days, key)
+      })
+    if (!kept) delete days[key]
+  }
+
+  const next = { version: LEDGER_VERSION, sessions, days: sortedDays(days) }
+  if (isPlainObject(source.legacyDays) && Object.keys(source.legacyDays).length > 0) {
+    next.legacyDays = source.legacyDays
+  }
+  return next
+}
+
+/**
+ * Update a session's trusted metadata without touching its day totals.
+ * @param ledger - current v4 ledger.
+ * @param sessionId - session partition key.
+ * @param patch - `{ updatedAt?, maxSeq? }`.
+ * @returns a new ledger (the input when nothing changed).
+ */
+export function updateSessionMeta(ledger, sessionId, patch = {}) {
+  if (!hasOwn(ledger.sessions, sessionId)) return ledger
+  const old = ledger.sessions[sessionId]
+  const updatedAt = typeof patch.updatedAt === 'number' && Number.isFinite(patch.updatedAt)
+    ? patch.updatedAt
+    : old.updatedAt
+  const maxSeq = typeof patch.maxSeq === 'number' && Number.isFinite(patch.maxSeq) && patch.maxSeq >= 0
+    ? patch.maxSeq
+    : old.maxSeq
+  if (updatedAt === old.updatedAt && maxSeq === old.maxSeq) return ledger
+  return {
+    version: LEDGER_VERSION,
+    sessions: { ...ledger.sessions, [sessionId]: { ...old, updatedAt, maxSeq } },
+    days: ledger.days,
+    ...(ledger.legacyDays !== undefined ? { legacyDays: ledger.legacyDays } : {}),
+  }
+}
+
+/**
+ * Apply one live usage contribution to a session partition (or to the
+ * synthetic partition when the session id is unusable), advancing maxSeq when
+ * a usable sequence number is supplied.
+ * @param ledger - current v4 ledger.
+ * @param event - `{ sessionId, seq, tokens, success, failure, at }`.
+ * @param todayKey - local today.
+ * @param options - `dedupeSeq` skips a direct live event whose finite seq is
+ *   already at or below the session's stored maxSeq (pending-merge callers
+ *   leave it off: unadopted sessions must not drop queued events).
+ * @returns a new ledger (the input when the event does not count or falls
+ *   outside the window).
+ */
+export function applyLiveUsage(ledger, event, todayKey = localDateKey(), { dedupeSeq = false } = {}) {
+  if (!isPlainObject(event)) return ledger
+  const tokens = isAmount(event.tokens) ? event.tokens : 0
+  const success = isAmount(event.success) ? event.success : 0
+  const failure = isAmount(event.failure) ? event.failure : 0
+  if (tokens === 0 && success === 0 && failure === 0) return ledger
+  const today = isDayKey(todayKey) ? todayKey : localDateKey()
+  const at = event.at instanceof Date && !Number.isNaN(event.at.getTime()) ? event.at : new Date()
+  const dayKey = localDateKey(at)
+  if (!isInWindow(dayKey, today)) return ledger
+  const id = typeof event.sessionId === 'string' && event.sessionId !== '' && !isUnsafeKey(event.sessionId)
+    ? event.sessionId
+    : SYNTHETIC_SESSION_ID
+  const old = hasOwn(ledger.sessions, id) ? ledger.sessions[id] : null
+  const oldDays = old !== null && isPlainObject(old.days) ? old.days : {}
+  const bucket = sanitizeDay(oldDays[dayKey]) || emptyDay()
   const days = {
-    ...ledger.days,
-    [dateKey]: {
-      tokens: day.tokens + tokenInc,
-      success: day.success + successInc,
-      failure: day.failure + failureInc,
+    ...oldDays,
+    [dayKey]: {
+      tokens: bucket.tokens + tokens,
+      success: bucket.success + success,
+      failure: bucket.failure + failure,
     },
   }
-  return pruneLedger({ version: LEDGER_VERSION, days }, MAX_LEDGER_DAYS)
+  const seq = typeof event.seq === 'number' && Number.isFinite(event.seq) && event.seq >= 0
+    ? event.seq
+    : null
+  const oldMax = old !== null && typeof old.maxSeq === 'number' && Number.isFinite(old.maxSeq)
+    ? old.maxSeq
+    : null
+  if (dedupeSeq && seq !== null && oldMax !== null && seq <= oldMax) return ledger
+  const maxSeq = seq === null ? oldMax : oldMax === null ? seq : Math.max(oldMax, seq)
+  const updatedAt = old !== null && typeof old.updatedAt === 'number' && Number.isFinite(old.updatedAt)
+    ? old.updatedAt
+    : null
+  return replaceSessionPartition(ledger, id, { updatedAt, maxSeq, days }, today)
 }
 
 /**
- * Replace (not add to) one calendar day's totals.
- *
- * The backfill recomputes a day in full from the session logs, so its result
- * must overwrite whatever partial value earlier host runs accumulated.
- * @param ledger - ledger document.
- * @param dateKey - `YYYY-MM-DD` bucket.
- * @param tokens - the day's recomputed token total; invalid values count as 0.
- * @param success - the day's recomputed success count; invalid values count as 0.
- * @param failure - the day's recomputed failure count; invalid values count as 0.
- * @returns a new ledger; an invalid day key returns the input unchanged.
+ * Merge queued live events after a reconcile pass. An event is skipped only
+ * when its session's snapshot was adopted in this pass, its sequence is at
+ * or below that snapshot's maxSeq, and its local calendar day falls inside
+ * the fold window that snapshot was read with (`snapshotWindow`). Events on
+ * days outside that window were never folded into the snapshot's days — for
+ * example an event arriving after a pass crosses midnight — so their seq
+ * being covered by maxSeq must not dedupe them.
+ * @param ledger - current v4 ledger.
+ * @param pending - queued live event records.
+ * @param adopted - `{ [sessionId]: maxSeq }` for sessions adopted this pass.
+ * @param todayKey - local today.
+ * @param snapshotWindow - `{ fromKey, toKey }` the adopted snapshots were
+ *   folded with; defaults to the current display window for compatibility.
+ * @returns `{ ledger, changed }`.
  */
-export function replaceUsage(ledger, dateKey, tokens, success = 0, failure = 0) {
-  if (!isDayKey(dateKey)) return ledger
-  const days = { ...ledger.days, [dateKey]: sanitizeDay({ tokens, success, failure }) || emptyDay() }
-  return pruneLedger({ version: LEDGER_VERSION, days }, MAX_LEDGER_DAYS)
+export function applyPendingEvents(
+  ledger,
+  pending,
+  adopted,
+  todayKey = localDateKey(),
+  snapshotWindow = null,
+) {
+  let next = ledger
+  let changed = false
+  if (!Array.isArray(pending)) return { ledger: next, changed }
+  const window = isPlainObject(snapshotWindow)
+    && isDayKey(snapshotWindow.fromKey) && isDayKey(snapshotWindow.toKey)
+    && snapshotWindow.fromKey <= snapshotWindow.toKey
+    ? { fromKey: snapshotWindow.fromKey, toKey: snapshotWindow.toKey }
+    : windowBounds(todayKey)
+  for (const item of pending) {
+    if (!isPlainObject(item)) continue
+    const id = typeof item.sessionId === 'string' && item.sessionId !== '' ? item.sessionId : null
+    if (id !== null && hasOwn(adopted, id)) {
+      const snapshotMax = adopted[id]
+      const at = item.at instanceof Date && !Number.isNaN(item.at.getTime()) ? item.at : null
+      const eventDay = at === null ? null : localDateKey(at)
+      if (typeof item.seq === 'number' && Number.isFinite(item.seq)
+        && typeof snapshotMax === 'number' && Number.isFinite(snapshotMax)
+        && item.seq <= snapshotMax
+        && eventDay !== null && window !== null
+        && eventDay >= window.fromKey && eventDay <= window.toKey) continue
+    }
+    const before = next
+    next = applyLiveUsage(next, {
+      sessionId: id,
+      seq: item.seq,
+      tokens: item.tokens,
+      success: item.success,
+      failure: item.failure,
+      at: item.at,
+    }, todayKey)
+    if (next !== before) changed = true
+  }
+  return { ledger: next, changed }
+}
+
+/**
+ * Adopt a freshly rebuilt session map, preserving the synthetic partition
+ * (it cannot be reconstructed from session logs), optionally keeping
+ * `legacyDays` and deriving the aggregate.
+ * @param ledger - current v4 ledger.
+ * @param nextSessions - session map built by a full rebuild.
+ * @param legacyDays - legacy day map to keep, or `undefined` to clear it.
+ * @param todayKey - local today.
+ * @returns a canonical v4 ledger.
+ */
+export function adoptSessionMap(ledger, nextSessions, legacyDays, todayKey = localDateKey()) {
+  const today = isDayKey(todayKey) ? todayKey : localDateKey()
+  const sessions = sanitizeSessionsMap(nextSessions, today)
+  const oldSynthetic = isPlainObject(ledger)
+    && isPlainObject(ledger.sessions)
+    && hasOwn(ledger.sessions, SYNTHETIC_SESSION_ID)
+    ? normalizeSessionEntry(ledger.sessions[SYNTHETIC_SESSION_ID], today)
+    : null
+  if (oldSynthetic !== null && !hasOwn(sessions, SYNTHETIC_SESSION_ID)) {
+    sessions[SYNTHETIC_SESSION_ID] = oldSynthetic
+  }
+  const keptLegacy = isPlainObject(legacyDays) ? sanitizeDayMap(legacyDays, today) : undefined
+  const hasLegacy = keptLegacy !== undefined && Object.keys(keptLegacy).length > 0
+  return buildLedger(sessions, hasLegacy ? keptLegacy : undefined, today)
+}
+
+/**
+ * Re-sanitize an in-memory ledger against a new local today: prune every
+ * session partition and legacy day map to the current window and drop
+ * entries whose updatedAt is outside it with no surviving days.
+ * @param ledger - current ledger.
+ * @param todayKey - local today.
+ * @returns a canonical ledger (the input when nothing needed pruning is not
+ *   required; a fresh canonical object is returned).
+ */
+export function pruneLedger(ledger, todayKey = localDateKey()) {
+  const today = isDayKey(todayKey) ? todayKey : localDateKey()
+  const sessions = sanitizeSessionsMap(isPlainObject(ledger) ? ledger.sessions : {}, today)
+  const legacyDays = isPlainObject(ledger) && isPlainObject(ledger.legacyDays)
+    ? sanitizeDayMap(ledger.legacyDays, today)
+    : undefined
+  const hasLegacy = legacyDays !== undefined && Object.keys(legacyDays).length > 0
+  return buildLedger(sessions, hasLegacy ? legacyDays : undefined, today)
 }
 
 /**
@@ -268,21 +669,19 @@ export function todayTokens(ledger, dateKey) {
  * `success + failure` of the day.
  * @param ledger - ledger document.
  * @param endKey - `YYYY-MM-DD` the window ends on (inclusive, usually today).
- * @param count - how many days the window spans (default 7).
+ * @param count - how many days the window spans (default `RECENT_DAYS`).
  * @returns `[{ date, tokens, calls, success, failure }, ...]`, oldest first;
  *   an unusable `endKey` yields rows with `date: null` and zero totals.
  */
-export function recentDays(ledger, endKey, count = 7) {
-  const total = typeof count === 'number' && Number.isInteger(count) && count > 0 ? count : 7
+export function recentDays(ledger, endKey, count = RECENT_DAYS) {
+  const total = typeof count === 'number' && Number.isInteger(count) && count > 0 ? count : RECENT_DAYS
   const days = ledger !== null && typeof ledger === 'object' && ledger.days !== null && typeof ledger.days === 'object'
     ? ledger.days
     : {}
   const rows = []
   for (let index = total - 1; index >= 0; index -= 1) {
     const date = shiftDateKey(endKey, -index)
-    const day = date === null
-      ? emptyDay()
-      : todayTotals({ days }, date)
+    const day = date === null ? emptyDay() : todayTotals({ days }, date)
     rows.push({
       date,
       tokens: day.tokens,
@@ -295,24 +694,44 @@ export function recentDays(ledger, endKey, count = 7) {
 }
 
 /**
- * Render a ledger to its on-disk JSON document.
+ * Render a ledger to its on-disk v4 JSON document. The derived `days` map is
+ * never written; `legacyDays` is written only while it exists.
  * @param ledger - ledger document.
  * @returns the serialized text.
  */
 export function serializeLedger(ledger) {
-  return JSON.stringify({ version: LEDGER_VERSION, days: { ...ledger.days } }, null, 2)
+  const sessions = isPlainObject(ledger) && isPlainObject(ledger.sessions) ? ledger.sessions : {}
+  const document = { version: LEDGER_VERSION, sessions }
+  if (isPlainObject(ledger) && isPlainObject(ledger.legacyDays) && Object.keys(ledger.legacyDays).length > 0) {
+    document.legacyDays = ledger.legacyDays
+  }
+  return JSON.stringify(document, null, 2)
 }
 
 /**
  * Parse an on-disk JSON document into a valid ledger.
  * @param text - file contents, anything.
+ * @param todayKey - local today.
  * @returns a valid ledger; garbage becomes empty instead of throwing.
  */
-export function deserializeLedger(text) {
-  if (typeof text !== 'string' || text.trim() === '') return emptyLedger()
+export function deserializeLedger(text, todayKey = localDateKey()) {
+  return parseLedgerDocument(text, todayKey).ledger
+}
+
+/**
+ * Parse an on-disk JSON document and report which reconciliation mode it
+ * requires (`v4` incremental, `legacy` migration/rebuild, `corrupt` fresh).
+ * @param text - file contents, anything.
+ * @param todayKey - local today.
+ * @returns `{ mode, ledger }`.
+ */
+export function parseLedgerDocument(text, todayKey = localDateKey()) {
+  if (typeof text !== 'string' || text.trim() === '') {
+    return { mode: 'corrupt', ledger: emptyLedger() }
+  }
   try {
-    return sanitizeLedger(JSON.parse(text))
+    return parseLedgerValue(JSON.parse(text), todayKey)
   } catch {
-    return emptyLedger()
+    return { mode: 'corrupt', ledger: emptyLedger() }
   }
 }
