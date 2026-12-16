@@ -1,0 +1,5 @@
+# dsh-today-tokens bundle patch: one row mounts this bundle. The host half is
+# the token ledger and its GET route; the browser half owns the sidebar row.
+- insert:
+    - id: today-tokens
+      name: 'dsh-today-tokens'
