@@ -245,15 +245,30 @@ test('format: wide compact, rail M format, exact grouping, clock', async () => {
   assert.equal(formatCompact(1234567), '1.23M')
   assert.equal(formatCompact(1500000), '1.5M')
   assert.equal(formatCompact(50000000), '50M')
-  assert.equal(formatCompact(2500000000), '2.5B')
-  assert.equal(formatCompact(1e12), '1B')
+  assert.equal(formatCompact(100000000), '100M') // strict boundary: exactly 100M stays M
+  assert.equal(formatCompact(100000001), '1亿')
+  assert.equal(formatCompact(131031123), '1.31亿')
+  assert.equal(formatCompact(130000000), '1.3亿')
+  assert.equal(formatCompact(200000000), '2亿')
+  assert.equal(formatCompact(2500000000), '25亿')
+  assert.equal(formatCompact(1e12), '10000亿')
+  assert.equal(formatCompact(-1), '0')
+  assert.equal(formatCompact(NaN), '0')
 
   assert.equal(formatMilli(0), '0M')
   assert.equal(formatMilli(999), '0M')
   assert.equal(formatMilli(500000), '0.5M')
   assert.equal(formatMilli(999999), '1M')
   assert.equal(formatMilli(1234567), '1.23M')
-  assert.equal(formatMilli(2500000000), '2500M')
+  assert.equal(formatMilli(100000000), '100M') // strict boundary: exactly 100M stays M
+  assert.equal(formatMilli(100000001), '1亿')
+  assert.equal(formatMilli(131031123), '1.31亿')
+  assert.equal(formatMilli(130000000), '1.3亿')
+  assert.equal(formatMilli(200000000), '2亿')
+  assert.equal(formatMilli(2500000000), '25亿')
+  assert.equal(formatMilli(1e12), '10000亿')
+  assert.equal(formatMilli(-1), '0M')
+  assert.equal(formatMilli(NaN), '0M')
 
   assert.equal(formatExact(0), '0')
   assert.equal(formatExact(999), '999')
@@ -716,7 +731,7 @@ function modalDeps(store, openStore) {
  * modal's effects to actually run (open/close lifecycle, gauge sweep,
  * hover animation). The harness restores every global it touches.
  */
-function createStatefulModalHarness(store, openStore) {
+function createStatefulModalHarness(store, openStore, options = {}) {
   const { createModalComponent } = harness.mods.get('client.modal.js').exports
   let hookCursor = 0
   const refSlots = []
@@ -737,7 +752,7 @@ function createStatefulModalHarness(store, openStore) {
   const gaugeSpy = {
     ...deps.gauge,
     drawGauge(ctx, size, rate, colors, progress) {
-      gaugeCalls.push({ rate, progress, argc: arguments.length })
+      gaugeCalls.push({ size, rate, progress, argc: arguments.length })
       return deps.gauge.drawGauge(ctx, size, rate, colors, progress)
     },
   }
@@ -756,7 +771,15 @@ function createStatefulModalHarness(store, openStore) {
   })
 
   const makeCanvas = (clientWidth, clientHeight) => {
-    const state = { widthSets: 0, heightSets: 0, clearRects: 0 }
+    const state = {
+      clientWidth,
+      clientHeight,
+      widthSets: 0,
+      heightSets: 0,
+      clearRects: 0,
+      clientWidthReads: 0,
+      clientHeightReads: 0,
+    }
     const ctx = {
       clearRect() { state.clearRects += 1 },
       fillRect() {},
@@ -780,8 +803,8 @@ function createStatefulModalHarness(store, openStore) {
     let width = 0
     let height = 0
     const canvas = {
-      get clientWidth() { return clientWidth },
-      get clientHeight() { return clientHeight },
+      get clientWidth() { state.clientWidthReads += 1; return state.clientWidth },
+      get clientHeight() { state.clientHeightReads += 1; return state.clientHeight },
       state,
       getContext: () => ctx,
       addEventListener: () => {},
@@ -798,7 +821,7 @@ function createStatefulModalHarness(store, openStore) {
   }
   const gaugeCanvas = makeCanvas(120, 120)
   const chartCanvas = makeCanvas(560, 180)
-  const gaugeCenter = { textContent: '' }
+  const gaugeCenter = options.gaugeCenter || { textContent: '' }
   const tooltip = { style: {}, offsetWidth: 150, offsetHeight: 110 }
   const chartBlock = {
     clientWidth: 560,
@@ -874,6 +897,7 @@ function createStatefulModalHarness(store, openStore) {
   const savedRaf = globalThis.requestAnimationFrame
   const savedCancelRaf = globalThis.cancelAnimationFrame
   const savedMatchMedia = globalThis.matchMedia
+  const dprReads = { count: 0 }
   globalThis.MutationObserver = FakeMutationObserver
   globalThis.ResizeObserver = FakeResizeObserver
   globalThis.document = {
@@ -881,7 +905,7 @@ function createStatefulModalHarness(store, openStore) {
     body: { appendChild: () => {}, removeChild: () => {} },
     documentElement: {},
     defaultView: {
-      devicePixelRatio: 1,
+      get devicePixelRatio() { dprReads.count += 1; return 1 },
       getComputedStyle: () => ({ getPropertyValue: () => '#123456' }),
     },
     addEventListener: () => {},
@@ -927,6 +951,7 @@ function createStatefulModalHarness(store, openStore) {
     gaugeCanvas,
     gaugeCenter,
     chartCanvas,
+    dprReads,
     rafCallbacks,
     canceledRaf,
     resizeCallbacks,
@@ -1257,7 +1282,7 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   const joined = text.join('|')
   assert.match(joined, /今日 · 2026-12-15/)
   assert.match(joined, /今日用量仪表/)
-  assert.match(joined, /120M/) // compact hero number
+  assert.match(joined, /1\.2亿/) // compact hero number (strictly above 100M)
   assert.match(joined, /120,000,000 tokens/) // exact value below
   assert.match(joined, /40/) // total calls metric
   assert.match(joined, /38/) // success metric
@@ -1320,7 +1345,7 @@ test('modal: loading shows only the header plus the spinner placeholder with the
   assert.equal(joined.includes('近 7 日'), false)
   assert.equal(joined.includes('查看明细'), false)
   assert.equal(joined.includes('成功率'), false)
-  assert.equal(joined.includes('120M'), false)
+  assert.equal(joined.includes('1.2亿'), false)
 
   // old host compatibility: the route answered today's numbers but without
   // the `days` array — that snapshot is NOT loaded; the loading placeholder
@@ -2654,13 +2679,13 @@ test('modal: reduced motion returning from details paints the final chart with n
 
 test('modal: the gauge center percentage grows from 0% to 99.8% and stays in sync across refresh and return', async () => {
   const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
-  const body = (success, failure) => ({
-    body: { ok: true, date: '2026-12-15', tokens: 100, calls: success + failure, success, failure, days: WEEK_DAYS },
+  const body = (success, failure, tokens = 100) => ({
+    body: { ok: true, date: '2026-12-15', tokens, calls: success + failure, success, failure, days: WEEK_DAYS },
   })
   const store = createTodayTokensStore({
     fetchImpl: fakeFetch([
       body(999, 2), // 999 / 1001 ≈ 99.8%
-      body(999, 2), // mid-draw polling refresh keeps the same rate
+      body(999, 2, 101), // mid-draw refresh changes tokens, keeps the same rate
       body(3, 0), // 100%
       body(0, 3), // 0%
     ]),
@@ -2766,6 +2791,130 @@ test('modal: the gauge center percentage grows from 0% to 99.8% and stays in syn
   }
 })
 
+test('modal: the gauge center updates an existing Text node in place and skips identical writes', async () => {
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  let data = '75%'
+  const writes = { data: 0, textContent: 0 }
+  const textNode = {
+    nodeType: 3,
+    get data() { return data },
+    set data(value) { data = String(value); writes.data += 1 },
+  }
+  const gaugeCenter = {
+    firstChild: textNode,
+    get textContent() { return data },
+    set textContent(value) { writes.textContent += 1; data = String(value) },
+  }
+  const env = createStatefulModalHarness(store, openStore, { gaugeCenter })
+  try {
+    const base = performance.now()
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    assert.equal(env.gaugeCenter.firstChild, textNode, 'the existing Text node is kept')
+    assert.equal(writes.textContent, 0, 'the open never uses the textContent setter when a Text node exists')
+    assert.equal(textNode.data, '0%', 'the open writes 0% into the existing Text node')
+    const writesAfterOpen = writes.data
+    assert.ok(writesAfterOpen >= 1)
+
+    env.runRaf(base + 200)
+    const mid = env.gaugeCalls.at(-1).progress
+    assert.ok(mid > 0 && mid < 1, 'the gauge is mid-sweep')
+    assert.equal(
+      textNode.data,
+      `${Number((3 / 4 * 100 * mid).toFixed(1))}%`,
+      'each frame writes the percentage into the same Text node',
+    )
+    assert.equal(writes.data, writesAfterOpen + 1, 'a changed percentage writes node.data once')
+    assert.equal(writes.textContent, 0)
+
+    env.runRaf(base + 1200)
+    assert.equal(textNode.data, '75%', 'the completed sweep writes the final percentage')
+    const writesAtEnd = writes.data
+    env.mutationCallbacks[0]()
+    assert.equal(writes.data, writesAtEnd, 'an identical percentage is not written again')
+    assert.equal(writes.textContent, 0, 'the textContent setter is still never used')
+    assert.equal(env.gaugeCenter.firstChild, textNode, 'the repaint keeps the same Text node')
+  } finally {
+    env.restore()
+  }
+})
+
+test('modal: the gauge caches its rendered size and DPR between remeasures', async () => {
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore)
+  try {
+    const base = performance.now()
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    env.runRaf(base + 1200)
+    assert.equal(env.rafCallbacks.size, 0)
+    assert.equal(env.gaugeCalls.at(-1).size, 120, 'the gauge measures its rendered size on open')
+    assert.equal(env.gaugeCanvas.width, 120)
+
+    // The details view keeps the gauge visible while the chart canvas is
+    // skipped, isolating the gauge repaint path.
+    const detailsBtn = findTag(opened.tree, 'button')
+      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    detailsBtn.props.onClick()
+    const details = env.render()
+    env.runEffects(details)
+
+    env.gaugeCanvas.state.clientWidthReads = 0
+    env.dprReads.count = 0
+    env.gaugeCanvas.state.widthSets = 0
+    env.gaugeCanvas.state.clientWidth = 96
+
+    // A theme repaint does not remeasure: cached size/DPR, no layout reads.
+    env.mutationCallbacks[0]()
+    assert.equal(env.gaugeCanvas.state.clientWidthReads, 0, 'a repaint must not re-read clientWidth')
+    assert.equal(env.dprReads.count, 0, 'a repaint must not re-read devicePixelRatio')
+    assert.equal(env.gaugeCanvas.state.widthSets, 0, 'a repaint must not reallocate the backing store')
+    assert.equal(env.gaugeCalls.at(-1).size, 120, 'the cached rendered size is reused')
+
+    // A ResizeObserver tick calls draw(true): clear the cache and remeasure.
+    env.resizeCallbacks[0]()
+    assert.ok(env.gaugeCanvas.state.clientWidthReads >= 1, 'a remeasure reads clientWidth again')
+    assert.ok(env.dprReads.count >= 1, 'a remeasure reads devicePixelRatio again')
+    assert.equal(env.gaugeCalls.at(-1).size, 96, 'the resized gauge is measured')
+    assert.equal(env.gaugeCanvas.width, 96, 'the backing store follows the measured size')
+    assert.equal(env.gaugeCanvas.state.widthSets, 1)
+
+    // The fresh cache is reused by the next repaint.
+    env.gaugeCanvas.state.clientWidthReads = 0
+    env.dprReads.count = 0
+    env.gaugeCanvas.state.widthSets = 0
+    env.mutationCallbacks[0]()
+    assert.equal(env.gaugeCanvas.state.clientWidthReads, 0)
+    assert.equal(env.dprReads.count, 0)
+    assert.equal(env.gaugeCanvas.state.widthSets, 0)
+    assert.equal(env.gaugeCalls.at(-1).size, 96)
+
+    // Closing clears the cache: the next open measures the live size again.
+    openStore.close()
+    const closed = env.render()
+    env.runEffects(closed)
+    env.gaugeCanvas.state.clientWidthReads = 0
+    env.gaugeCanvas.state.clientWidth = 120
+    openStore.toggle()
+    const reopened = env.render()
+    env.runEffects(reopened)
+    assert.ok(env.gaugeCanvas.state.clientWidthReads >= 1, 'reopening re-measures the gauge')
+    assert.equal(env.gaugeCalls.at(-1).size, 120, 'the reopened gauge uses the live rendered size')
+  } finally {
+    env.restore()
+  }
+})
+
 test('modal lifecycle: cleanup restores focus once and disconnects the observers', async () => {
   const { wireDialogLifecycle } = harness.mods.get('client.modal.js').exports
 
@@ -2830,29 +2979,97 @@ test('modal lifecycle: cleanup restores focus once and disconnects the observers
   }
 })
 
-test('chart: niceMax climbs the 1/2/5 ladder and stays safe on zero and huge values', async () => {
-  const { niceMax } = harness.mods.get('client.chart.js').exports
-  assert.equal(niceMax(0), 1)
-  assert.equal(niceMax(-5), 1)
-  assert.equal(niceMax(NaN), 1)
-  assert.equal(niceMax(Infinity), 1)
-  assert.equal(niceMax('x'), 1)
-  assert.equal(niceMax(0.5), 1)
-  assert.equal(niceMax(1), 1)
-  assert.equal(niceMax(1.2), 2)
-  assert.equal(niceMax(2), 2)
-  assert.equal(niceMax(4.9), 5)
-  assert.equal(niceMax(7), 10)
-  assert.equal(niceMax(11), 20)
-  assert.equal(niceMax(95), 100)
-  assert.equal(niceMax(100), 100)
-  assert.equal(niceMax(101), 200)
-  assert.equal(niceMax(96), 100)
-  assert.equal(niceMax(1e12), 1e12)
-  assert.equal(niceMax(2.5e12), 5e12)
+test('chart: niceStep climbs the 1/2/2.5/5/10 ladder with a floor of 1 and integer steps', async () => {
+  const { niceStep } = harness.mods.get('client.chart.js').exports
+  // non-positive, non-finite and non-numeric inputs fall back to 1
+  assert.equal(niceStep(0), 1)
+  assert.equal(niceStep(-5), 1)
+  assert.equal(niceStep(NaN), 1)
+  assert.equal(niceStep(Infinity), 1)
+  assert.equal(niceStep('x'), 1)
+  // below 1 the step never drops under 1
+  assert.equal(niceStep(0.0001), 1)
+  assert.equal(niceStep(0.5), 1)
+  assert.equal(niceStep(1), 1)
+  // base 1 (exponent <= 0) skips 2.5 so ticks stay integers
+  assert.equal(niceStep(1.2), 2)
+  assert.equal(niceStep(2), 2)
+  assert.equal(niceStep(2.5), 5)
+  assert.equal(niceStep(4.9), 5)
+  assert.equal(niceStep(5), 5)
+  assert.equal(niceStep(7), 10)
+  // base >= 10 admits the 2.5 rung: 25, 250, 2500 are integers
+  assert.equal(niceStep(11), 20)
+  assert.equal(niceStep(21), 25)
+  assert.equal(niceStep(25), 25)
+  assert.equal(niceStep(26), 50)
+  assert.equal(niceStep(50), 50)
+  assert.equal(niceStep(51), 100)
+  assert.equal(niceStep(95), 100)
+  assert.equal(niceStep(96), 100)
+  assert.equal(niceStep(100), 100)
+  assert.equal(niceStep(101), 200)
+  assert.equal(niceStep(250), 250)
+  assert.equal(niceStep(260), 500)
+  assert.equal(niceStep(2500), 2500)
+  assert.equal(niceStep(1e12), 1e12)
+  assert.equal(niceStep(2.5e12), 2.5e12)
+  assert.equal(niceStep(3e12), 5e12)
+  for (const raw of [0, 0.3, 1.2, 2.5, 21, 26, 101, 250, 260, 1e9, 3e12]) {
+    assert.ok(Number.isInteger(niceStep(raw)), `niceStep(${raw}) must be an integer`)
+  }
 })
 
-test('chart: layoutChart builds slots, bars, line points and 4 grid lines', async () => {
+test('chart: computeAxisScale shares one integer interval count with the least headroom', async () => {
+  const { computeAxisScale } = harness.mods.get('client.chart.js').exports
+  // 400M tokens + 1,300 calls: 4 intervals → 400M and 2,000 ceilings
+  assert.deepEqual(computeAxisScale(400000000, 1300), {
+    intervals: 4,
+    tokenStep: 100000000,
+    tokenMax: 400000000,
+    callStep: 500,
+    callMax: 2000,
+  })
+  // 30,000 tokens + 10 calls: 3 intervals → 30,000 and 15 ceilings
+  assert.deepEqual(computeAxisScale(30000, 10), {
+    intervals: 3,
+    tokenStep: 10000,
+    tokenMax: 30000,
+    callStep: 5,
+    callMax: 15,
+  })
+  // an all-zero window picks a deterministic shared T with integer steps
+  assert.deepEqual(computeAxisScale(0, 0), {
+    intervals: 3,
+    tokenStep: 1,
+    tokenMax: 3,
+    callStep: 1,
+    callMax: 3,
+  })
+  // an empty axis still gets step 1 and max = T, sharing the other axis's T
+  assert.deepEqual(computeAxisScale(100, 0), {
+    intervals: 4,
+    tokenStep: 25,
+    tokenMax: 100,
+    callStep: 1,
+    callMax: 4,
+  })
+  // NaN/Infinity/garbage read as zero and stay finite and integer
+  for (const [tokens, calls] of [
+    [NaN, Infinity],
+    [-5, 'x'],
+    [Number.MAX_VALUE, 1],
+  ]) {
+    const axis = computeAxisScale(tokens, calls)
+    assert.ok(axis.intervals >= 3 && axis.intervals <= 5)
+    assert.ok(Number.isFinite(axis.tokenStep) && Number.isInteger(axis.tokenStep) && axis.tokenStep >= 1)
+    assert.ok(Number.isFinite(axis.callStep) && Number.isInteger(axis.callStep) && axis.callStep >= 1)
+    assert.ok(Number.isFinite(axis.tokenMax) && axis.tokenMax > 0)
+    assert.ok(Number.isFinite(axis.callMax) && axis.callMax > 0)
+  }
+})
+
+test('chart: layoutChart builds slots, bars, line points and tick-driven grid lines', async () => {
   const { layoutChart } = harness.mods.get('client.chart.js').exports
   const days = [
     { date: '2026-12-09', tokens: 0, calls: 0, success: 0, failure: 0 },
@@ -2871,23 +3088,28 @@ test('chart: layoutChart builds slots, bars, line points and 4 grid lines', asyn
   // 7 equal slots over the plot width
   const slotW = (320 - 52 - 52) / 7
   assert.ok(Math.abs(geometry.slots[6].center - (52 + slotW * 6.5)) < 1e-9)
-  // token axis: max 30000 → niceMax 50000; calls: max 10 → niceMax 10
-  assert.equal(geometry.tokenMax, 50000)
-  assert.equal(geometry.callMax, 10)
+  // 30,000 tokens + 10 calls share T=3: 10,000/interval left, 5/interval right
+  assert.equal(geometry.intervals, 3)
+  assert.equal(geometry.tokenMax, 30000)
+  assert.equal(geometry.callMax, 15)
+  assert.equal(geometry.tokenStep, 10000)
+  assert.equal(geometry.callStep, 5)
   // bars: heights proportional to tokens / tokenMax, sitting on the baseline
   const plotBottom = geometry.plot.y + geometry.plot.h
   assert.ok(Math.abs(geometry.bars[0].h) < 1e-9) // zero tokens → zero-height bar
-  assert.ok(Math.abs(geometry.bars[6].h - geometry.plot.h * (30000 / 50000)) < 1e-9)
+  assert.ok(Math.abs(geometry.bars[6].h - geometry.plot.h * (30000 / 30000)) < 1e-9)
   assert.ok(Math.abs(geometry.bars[6].y + geometry.bars[6].h - plotBottom) < 1e-9)
   // line points ride the call axis at the slot centers
-  assert.ok(Math.abs(geometry.line[6].y - (plotBottom - geometry.plot.h * (10 / 10))) < 1e-9)
+  assert.ok(Math.abs(geometry.line[6].y - (plotBottom - geometry.plot.h * (10 / 15))) < 1e-9)
   assert.ok(Math.abs(geometry.line[0].y - plotBottom) < 1e-9) // zero calls → baseline
   // 4 horizontal grid lines from baseline to top
   assert.equal(geometry.gridLines.length, 4)
   assert.equal(geometry.gridLines[0].tokens, 0)
-  assert.ok(Math.abs(geometry.gridLines[1].tokens - 50000 / 3) < 1e-6)
-  assert.ok(Math.abs(geometry.gridLines[2].tokens - 100000 / 3) < 1e-6)
-  assert.equal(geometry.gridLines[3].tokens, 50000)
+  assert.equal(geometry.gridLines[0].calls, 0)
+  assert.deepEqual(geometry.gridLines.map((line) => line.tokens), [0, 10000, 20000, 30000])
+  assert.deepEqual(geometry.gridLines.map((line) => line.calls), [0, 5, 10, 15])
+  assert.ok(Math.abs(geometry.gridLines[1].y - (plotBottom - geometry.plot.h / 3)) < 1e-9)
+  assert.ok(Math.abs(geometry.gridLines[2].y - (plotBottom - geometry.plot.h * 2 / 3)) < 1e-9)
   assert.ok(Math.abs(geometry.gridLines[3].y - geometry.plot.y) < 1e-9)
   assert.ok(Math.abs(geometry.gridLines[0].y - plotBottom) < 1e-9)
   // every coordinate is finite
@@ -2899,9 +3121,67 @@ test('chart: layoutChart builds slots, bars, line points and 4 grid lines', asyn
   }
 })
 
-test('chart: layoutChart stays finite for zero, empty and garbage input', async () => {
+test('chart: layoutChart uses 100M/500-call ticks for a 400M / 1,300 request window', async () => {
+  const { layoutChart } = harness.mods.get('client.chart.js').exports
+  const days = [
+    { date: '2026-12-09', tokens: 0, calls: 0 },
+    { date: '2026-12-10', tokens: 400000000, calls: 1300 },
+    { date: '2026-12-11', tokens: 120000000, calls: 400 },
+    { date: '2026-12-12', tokens: 250000000, calls: 850 },
+    { date: '2026-12-13', tokens: 180000000, calls: 600 },
+    { date: '2026-12-14', tokens: 90000000, calls: 300 },
+    { date: '2026-12-15', tokens: 330000000, calls: 1100 },
+  ]
+  const geometry = layoutChart(320, 180, days)
+  assert.equal(geometry.intervals, 4)
+  assert.equal(geometry.tokenStep, 100000000)
+  assert.equal(geometry.callStep, 500)
+  assert.equal(geometry.tokenMax, 400000000)
+  assert.equal(geometry.callMax, 2000)
+  assert.deepEqual(geometry.gridLines.map((line) => line.tokens),
+    [0, 100000000, 200000000, 300000000, 400000000])
+  assert.deepEqual(geometry.gridLines.map((line) => line.calls), [0, 500, 1000, 1500, 2000])
+  assert.equal(geometry.gridLines.length, 5)
+})
+
+test('chart: the modal left-axis labels switch to 亿 strictly above 100M', async () => {
+  const days = [
+    { date: '2026-12-09', tokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-10', tokens: 400000000, calls: 1300, success: 1250, failure: 50 },
+    { date: '2026-12-11', tokens: 120000000, calls: 400, success: 380, failure: 20 },
+    { date: '2026-12-12', tokens: 250000000, calls: 850, success: 820, failure: 30 },
+    { date: '2026-12-13', tokens: 180000000, calls: 600, success: 580, failure: 20 },
+    { date: '2026-12-14', tokens: 90000000, calls: 300, success: 290, failure: 10 },
+    { date: '2026-12-15', tokens: 330000000, calls: 1100, success: 1060, failure: 40 },
+  ]
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 330000000, calls: 1100, success: 1060, failure: 40, days },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore)
+  try {
+    openStore.toggle()
+    const rendered = env.render()
+    env.runEffects(rendered, true)
+    const call = env.chartCalls.at(-1)
+    assert.ok(call, 'the modal draws the chart')
+    assert.equal(call.geometry.tokenStep, 100000000)
+    assert.equal(call.geometry.tokenMax, 400000000)
+    assert.deepEqual(
+      call.geometry.gridLines.map((line) => call.options.labels.left(line.tokens)),
+      ['0', '100M', '2亿', '3亿', '4亿'],
+    )
+  } finally {
+    env.restore()
+  }
+})
+
+test('chart: layoutChart stays finite and integer-ticked for zero, small, empty and garbage input', async () => {
   const { layoutChart } = harness.mods.get('client.chart.js').exports
   for (const [width, height, days] of [
+    [320, 180, new Array(7).fill({ tokens: 7, calls: 3 })],
+    [320, 180, new Array(7).fill({ tokens: 0, calls: 0 })],
     [320, 180, []],
     [0, 0, null],
     [-10, -10, 'garbage'],
@@ -2912,6 +3192,20 @@ test('chart: layoutChart stays finite for zero, empty and garbage input', async 
     const geometry = layoutChart(width, height, days)
     assert.ok(Number.isFinite(geometry.tokenMax) && geometry.tokenMax > 0)
     assert.ok(Number.isFinite(geometry.callMax) && geometry.callMax > 0)
+    assert.ok(Number.isFinite(geometry.tokenStep) && Number.isInteger(geometry.tokenStep) && geometry.tokenStep >= 1)
+    assert.ok(Number.isFinite(geometry.callStep) && Number.isInteger(geometry.callStep) && geometry.callStep >= 1)
+    assert.ok(geometry.intervals >= 3 && geometry.intervals <= 5)
+    assert.equal(geometry.gridLines.length, geometry.intervals + 1)
+    assert.equal(geometry.gridLines[0].tokens, 0)
+    assert.equal(geometry.gridLines[0].calls, 0)
+    assert.equal(geometry.gridLines.at(-1).tokens, geometry.tokenMax)
+    assert.equal(geometry.gridLines.at(-1).calls, geometry.callMax)
+    const plotBottom = geometry.plot.y + geometry.plot.h
+    for (const line of geometry.gridLines) {
+      assert.ok(Number.isFinite(line.y) && line.y >= geometry.plot.y - 1e-9 && line.y <= plotBottom + 1e-9)
+      assert.ok(Number.isFinite(line.tokens) && Number.isInteger(line.tokens), `token tick ${line.tokens} must be an integer`)
+      assert.ok(Number.isFinite(line.calls) && Number.isInteger(line.calls), `call tick ${line.calls} must be an integer`)
+    }
     for (const bar of geometry.bars) {
       for (const value of [bar.x, bar.y, bar.w, bar.h]) {
         assert.ok(Number.isFinite(value), `bar coordinate ${value} must be finite`)
@@ -2986,8 +3280,12 @@ test('chart: drawChart paints band, grid, bars, line, dots and tick labels', asy
   })
 
   assert.ok(calls.clearRect.length >= 1)
-  // 4 grid line strokes + 1 polyline stroke
-  assert.equal(calls.strokes, 5)
+  // 7 days of 1000..7000 tokens + 1..7 calls choose T=4:
+  // 5 grid lines (tokens 0/2000/..8000, calls 0/2/..8) + 1 polyline stroke
+  assert.equal(geometry.intervals, 4)
+  assert.equal(geometry.tokenMax, 8000)
+  assert.equal(geometry.callMax, 8)
+  assert.equal(calls.strokes, 6)
   // 7 bars + 1 single slot-wide shadow band (drawn after the series)
   assert.equal(calls.fillRect.length - 1, 7) // 1 band + 7 bars
   // the band rides one fractional slot position: x at slot 2, full plot size
@@ -3002,15 +3300,16 @@ test('chart: drawChart paints band, grid, bars, line, dots and tick labels', asy
   const bandAt = calls.order.lastIndexOf('fillRect')
   assert.ok(calls.order.lastIndexOf('fill') < bandAt)
   assert.ok(bandAt < calls.order.indexOf('fillText'))
-  // paths: 4 grid line starts + 1 line start; 4 grid line ends + 6 line points
-  assert.equal(calls.moveTo.length, 5)
-  assert.equal(calls.lineTo.length, 10)
+  // paths: 5 grid line starts + 1 line start; 5 grid line ends + 6 line points
+  assert.equal(calls.moveTo.length, 6)
+  assert.equal(calls.lineTo.length, 11)
   // 7 dots (arcs)
   assert.equal(calls.arcs.length, 7)
-  // tick labels: 4 left + 4 right + 7 x labels
-  assert.equal(calls.fillText.length, 4 + 4 + 7)
-  assert.deepEqual(calls.fillText.slice(0, 8).map((call) => call[0]), ['L0', 'R0', 'L3333', 'R3', 'L6667', 'R7', 'L10000', 'R10'])
-  assert.deepEqual(calls.fillText.slice(8).map((call) => call[0]), days.map((day) => day.date.slice(5)))
+  // tick labels: 5 left + 5 right + 7 x labels
+  assert.equal(calls.fillText.length, 5 + 5 + 7)
+  assert.deepEqual(calls.fillText.slice(0, 10).map((call) => call[0]),
+    ['L0', 'R0', 'L2000', 'R2', 'L4000', 'R4', 'L6000', 'R6', 'L8000', 'R8'])
+  assert.deepEqual(calls.fillText.slice(10).map((call) => call[0]), days.map((day) => day.date.slice(5)))
 })
 
 test('chart: drawChart emphasizes the hovered bar color and enlarges its dot', async () => {
@@ -3080,11 +3379,11 @@ test('chart: drawChart progress grows bars, sweeps the line and reveals dots', a
   const zero = recordingCtx()
   drawChart(zero.ctx, geometry, days, { progress: 0, colors, labels })
   assert.equal(zero.calls.fillRect.length, 0, 'no bars at progress 0')
-  assert.equal(zero.calls.strokes, 4, 'only the four grid lines stroke at progress 0')
+  assert.equal(zero.calls.strokes, 5, 'only the five grid lines stroke at progress 0')
   assert.equal(zero.calls.arcs.length, 0, 'no dots before the sweep reaches them')
-  assert.equal(zero.calls.moveTo.length, 4)
-  assert.equal(zero.calls.lineTo.length, 4)
-  assert.equal(zero.calls.fillText.length, 4 + 4 + 4, 'axis ticks and x labels stay static')
+  assert.equal(zero.calls.moveTo.length, 5)
+  assert.equal(zero.calls.lineTo.length, 5)
+  assert.equal(zero.calls.fillText.length, 5 + 5 + 4, 'axis ticks and x labels stay static')
 
   // progress 0.5: revealX is the middle of the plot, cutting segment 1→2
   const half = recordingCtx()
@@ -3101,12 +3400,12 @@ test('chart: drawChart progress grows bars, sweeps the line and reveals dots', a
     assert.ok(Math.abs(rect[1] - (bottom - bar.h * 0.5)) < 1e-12, 'bar grows from the baseline')
     assert.ok(Math.abs(rect[1] + rect[3] - bottom) < 1e-12)
   }
-  assert.equal(half.calls.strokes, 5, '4 grid lines + the swept polyline')
+  assert.equal(half.calls.strokes, 6, '5 grid lines + the swept polyline')
   assert.equal(half.calls.arcs.length, 2, 'only dots with x <= revealX')
   assert.deepEqual(half.calls.arcs.map((arc) => arc[0]), [geometry.line[0].x, geometry.line[1].x])
   // the polyline starts at point 0, runs to point 1, then interpolates to revealX
-  assert.deepEqual(half.calls.moveTo[4], [geometry.line[0].x, geometry.line[0].y])
-  const polyLines = half.calls.lineTo.slice(4)
+  assert.deepEqual(half.calls.moveTo[5], [geometry.line[0].x, geometry.line[0].y])
+  const polyLines = half.calls.lineTo.slice(5)
   assert.equal(polyLines.length, 2)
   assert.deepEqual(polyLines[0], [geometry.line[1].x, geometry.line[1].y])
   const p1 = geometry.line[1]
@@ -3168,8 +3467,8 @@ test('chart: drawChart progress clamps and matches the static draw at progress 1
   assert.equal(under.calls.fillRect.length, 1, 'progress < 0 clamps to 0: only the hover band remains')
   assert.equal(under.calls.fillRect[0][5], options.colors.hover, 'the hover band is static even at progress 0')
   assert.equal(under.calls.arcs.length, 0)
-  assert.equal(under.calls.strokes, 4, 'grid lines remain at progress 0')
-  assert.equal(under.calls.fillText.length, 8 + days.length, 'labels remain at progress 0')
+  assert.equal(under.calls.strokes, 5, 'grid lines remain at progress 0')
+  assert.equal(under.calls.fillText.length, 10 + days.length, 'labels remain at progress 0')
   assert.deepEqual(under.calls.fillText, staticRun.calls.fillText, 'tick labels are identical at progress 0')
   // empty geometry never throws, even mid-draw or with invalid progress
   const empty = layoutChart(320, 180, [])

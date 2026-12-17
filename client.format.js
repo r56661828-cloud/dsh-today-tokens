@@ -28,14 +28,6 @@ window.__ModuleLoader__.load({
       return String(rounded)
     }
 
-    /** The unit ladder of the wide display, mirroring `dsh-usage`. */
-    const COMPACT_LADDER = [
-      [1e6, 1e3, 'k'],
-      [1e9, 1e6, 'M'],
-      [1e12, 1e9, 'B'],
-      [Infinity, 1e12, 'B'],
-    ]
-
     /** The M-suffixed compact form shared by the wide and rail displays. */
     function milliFormat(tokens) {
       const millions = tokens / 1e6
@@ -44,25 +36,36 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The numeric part of the wide sidebar row, in `dsh-usage`'s compact
-     * form: raw below 1000, then `k`/`M`/`B` with trimmed decimals
-     * (`12.3k`, `123k`, `1.23M`, `2.5B`).
+     * The 亿 form shared by the wide and rail displays: strictly above
+     * 100M (100000000), scaled by 1e8 with the same trimmed rounding as
+     * `trimScale` (`1.31亿`, `25亿`, `10000亿`).
      */
-    function formatCompact(tokens) {
-      if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return '0'
-      if (tokens < 1000) return String(Math.round(tokens))
-      for (const [bound, scale, suffix] of COMPACT_LADDER) {
-        if (tokens < bound) return trimScale(tokens / scale) + suffix
-      }
-      return '0'
+    function yiFormat(tokens) {
+      return trimScale(tokens / 1e8) + '亿'
     }
 
     /**
-     * The numeric part of the collapsed rail: only value + unit M, kept to a
-     * width that fits 36px (`0M`, `0.5M`, `1.23M`, `2500M`).
+     * The numeric part of the wide sidebar row, in `dsh-usage`'s compact
+     * form: raw below 1000, `k`/`M` up to and including 100M with trimmed
+     * decimals (`12.3k`, `123k`, `1.23M`, `100M`), and 亿 strictly above
+     * 100M (`1.31亿`, `2亿`, `25亿`).
+     */
+    function formatCompact(tokens) {
+      if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return '0'
+      if (tokens > 1e8) return yiFormat(tokens)
+      if (tokens < 1000) return String(Math.round(tokens))
+      if (tokens < 1e6) return trimScale(tokens / 1e3) + 'k'
+      return trimScale(tokens / 1e6) + 'M'
+    }
+
+    /**
+     * The numeric part of the collapsed rail: only value + unit, M up to
+     * and including 100M (`0M`, `0.5M`, `1.23M`, `100M`) and 亿 strictly
+     * above 100M (`1.31亿`, `25亿`).
      */
     function formatMilli(tokens) {
       if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return '0M'
+      if (tokens > 1e8) return yiFormat(tokens)
       return milliFormat(tokens)
     }
 

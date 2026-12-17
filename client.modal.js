@@ -486,6 +486,26 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Write the gauge center percentage without rebuilding the DOM: when the
+     * element already holds a Text node, update its data in place (assigning
+     * `textContent` would replace the node and can trigger an expensive style
+     * and layout pass on every animation frame). Falls back to `textContent`
+     * for fake/empty DOMs, and skips writes when the string is unchanged.
+     * @param center - the `.dtt-gauge-center` element (or null).
+     * @param text - the percentage string to show.
+     */
+    function setGaugeCenterText(center, text) {
+      if (!center) return
+      if (center.textContent === text) return
+      const first = center.firstChild
+      if (first && first.nodeType === 3) {
+        if (first.data !== text) first.data = text
+        return
+      }
+      center.textContent = text
+    }
+
+    /**
      * The shadow band's next state for a hover target slot (or null on
      * leave). Pure: reads the current band snapshot, returns the next one
      * plus `changed`. The band keeps a `target` slot memory separate from
@@ -667,6 +687,7 @@ window.__ModuleLoader__.load({
         const dialogRef = R.useRef(null)
         const gaugeCanvasRef = R.useRef(null)
         const gaugeCenterRef = R.useRef(null)
+        const gaugeMetricsRef = R.useRef(null)
         const chartCanvasRef = R.useRef(null)
         const chartWidthRef = R.useRef(null)
         const chartHeightRef = R.useRef(null)
@@ -715,18 +736,29 @@ window.__ModuleLoader__.load({
           // no frame re-renders the React tree; null/loading skips safely.
           const center = gaugeCenterRef.current
           if (center) {
-            center.textContent = rate === null
+            setGaugeCenterText(center, rate === null
               ? '—'
-              : `${Number((rate * 100 * gaugeAnim.progress).toFixed(1))}%`
+              : `${Number((rate * 100 * gaugeAnim.progress).toFixed(1))}%`)
           }
           const canvas = gaugeCanvasRef.current
           if (!canvas || !canvas.getContext) return
           const doc = typeof document !== 'undefined' ? document : null
           if (!doc) return
           const colors = resolveColors(doc).gauge
-          const ratio = (typeof canvas.clientWidth === 'number' && canvas.clientWidth > 0 ? canvas.clientWidth : GAUGE_SIZE) / GAUGE_SIZE
-          const size = GAUGE_SIZE * (Number.isFinite(ratio) && ratio > 0 ? ratio : 1)
-          const dpr = doc.defaultView && Number.isFinite(doc.defaultView.devicePixelRatio) ? doc.defaultView.devicePixelRatio : 1
+          // Layout and DPR are measured once per cache lifetime (cleared on a
+          // remeasure/resize or close): sweep/theme repaints reuse them without
+          // forcing a layout read or reallocating the backing store.
+          let metrics = gaugeMetricsRef.current
+          if (!metrics) {
+            const ratio = (typeof canvas.clientWidth === 'number' && canvas.clientWidth > 0 ? canvas.clientWidth : GAUGE_SIZE) / GAUGE_SIZE
+            const size = GAUGE_SIZE * (Number.isFinite(ratio) && ratio > 0 ? ratio : 1)
+            const view = doc.defaultView
+            const rawDpr = view ? view.devicePixelRatio : 1
+            const dpr = Number.isFinite(rawDpr) ? rawDpr : 1
+            metrics = { size, dpr }
+            gaugeMetricsRef.current = metrics
+          }
+          const { size, dpr } = metrics
           // Reassigning width/height reallocates the backing store; only do
           // it when the pixel size actually changed (e.g. resize/DPR move).
           const pixelSize = Math.max(1, Math.round(size * dpr))
@@ -800,6 +832,7 @@ window.__ModuleLoader__.load({
         const draw = (remeasure = false) => {
           if (!open) return
           if (remeasure) {
+            gaugeMetricsRef.current = null
             chartWidthRef.current = null
             chartHeightRef.current = null
           }
@@ -1125,6 +1158,7 @@ window.__ModuleLoader__.load({
             resetGaugeAnim()
             resetChartDrawAnim()
             detailsStore.reset()
+            gaugeMetricsRef.current = null
             chartWidthRef.current = null
             chartHeightRef.current = null
             tooltipMetrics.width = TOOLTIP_FALLBACK_WIDTH

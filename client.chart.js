@@ -76,22 +76,89 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The smallest "nice" axis maximum that covers `value`: a 1/2/5 ladder
-     * step of the surrounding power of ten. Zero, negative and non-finite
-     * values fall back to 1, so an all-zero window still yields a finite,
-     * positive axis with no division hazards downstream.
-     * @param value - the window maximum, anything.
+     * The smallest "nice" axis step not below `raw`, on the
+     * 1/2/2.5/5/10 × 10^e ladder. Below base 10 the 2.5 rung is skipped so
+     * steps never become fractions, and the step never drops under 1;
+     * zero, negative and non-finite inputs fall back to 1.
+     * @param raw - the desired step size, anything.
+     * @returns a finite integer step >= 1.
      */
-    function niceMax(value) {
-      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 1
-      if (value < 1) return 1
-      const exponent = Math.floor(Math.log10(value))
+    function niceStep(raw) {
+      if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 1
+      const exponent = Math.floor(Math.log10(raw))
       const base = Math.pow(10, exponent)
-      const scaled = value / base
-      for (const step of [1, 2, 5, 10]) {
-        if (scaled <= step + 1e-12) return step * base
+      const scaled = raw / base
+      // base 1 (exponent <= 0) must not use 2.5: 2.5/7.5 are not integers
+      const ladder = exponent >= 1 ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10]
+      for (const factor of ladder) {
+        if (scaled <= factor + 1e-12) return Math.max(1, factor * base)
       }
-      return 10 * base
+      return Math.max(1, 10 * base)
+    }
+
+    /** The shared interval counts the two axes may choose between. */
+    const AXIS_INTERVALS = [3, 4, 5]
+
+    /**
+     * One axis for a chosen interval count: `step = niceStep(maxValue / T)`
+     * and `max = step * T`; an empty axis keeps `step = 1`, `max = T` so its
+     * ticks stay positive integers.
+     */
+    function axisForMax(maxValue, intervals) {
+      if (!(maxValue > 0)) return { step: 1, max: intervals }
+      let step = niceStep(maxValue / intervals)
+      let max = step * intervals
+      if (!Number.isFinite(step) || !Number.isFinite(max) || !(max > 0)) {
+        // extreme finite maxima can overflow the nice ladder; keep the axis
+        // finite and still covering the data rather than emitting Infinity
+        step = maxValue / intervals
+        max = step * intervals
+        if (!Number.isFinite(step) || !Number.isFinite(max)) {
+          step = 1
+          max = intervals
+        }
+      }
+      return { step, max }
+    }
+
+    /**
+     * Pick the shared interval count (3, 4 or 5, so 4–6 grid lines) for both
+     * axes: for each candidate, the axis with `max > 0` scores
+     * `axisMax / maxValue` (unused headroom at the top); the smallest total
+     * wins, ties choosing the smaller interval count. Empty axes get step 1
+     * and max = T, and an all-zero window deterministically picks T = 3.
+     * @param maxTokens - largest token day value, anything.
+     * @param maxCalls - largest call day value, anything.
+     * @returns `{ intervals, tokenStep, tokenMax, callStep, callMax }`.
+     */
+    function computeAxisScale(maxTokens, maxCalls) {
+      const tokenPeak = amount(maxTokens)
+      const callPeak = amount(maxCalls)
+      let best = null
+      for (const intervals of AXIS_INTERVALS) {
+        const tokenAxis = axisForMax(tokenPeak, intervals)
+        const callAxis = axisForMax(callPeak, intervals)
+        let score = 0
+        if (tokenPeak > 0) score += tokenAxis.max / tokenPeak
+        if (callPeak > 0) score += callAxis.max / callPeak
+        if (best === null || score < best.score - 1e-12) {
+          best = {
+            intervals,
+            score,
+            tokenStep: tokenAxis.step,
+            tokenMax: tokenAxis.max,
+            callStep: callAxis.step,
+            callMax: callAxis.max,
+          }
+        }
+      }
+      return {
+        intervals: best.intervals,
+        tokenStep: best.tokenStep,
+        tokenMax: best.tokenMax,
+        callStep: best.callStep,
+        callMax: best.callMax,
+      }
     }
 
     /** Clamp a numeric value into a finite non-negative number (else 0). */
@@ -103,16 +170,18 @@ window.__ModuleLoader__.load({
      * Compute the full chart geometry for one window.
      *
      * Bars sit per day slot with the day's tokens, the polyline points at the
-     * slot centers carry the request count, four horizontal grid lines
-     * segment both axes, and each slot records its span for hit-testing.
+     * slot centers carry the request count, a shared set of 3–5 nice integer
+     * intervals (4–6 horizontal grid lines) segments both axes, and each slot
+     * records its span for hit-testing.
      * Everything is finite for any input: an empty or all-zero window still
      * produces a valid (if degenerate) geometry.
      * @param width - canvas CSS width.
      * @param height - canvas CSS height.
      * @param days - the `days` rows, oldest first.
      * @returns the geometry: `{ width, height, plot, slots, bars, line,
-     *   gridLines, tokenMax, callMax }`; `bars`/`line`/`slots` index with the
-     *   day order, `gridLines` carries both axis values per line.
+     *   gridLines, intervals, tokenStep, tokenMax, callStep, callMax }`;
+     *   `bars`/`line`/`slots` index with the day order, `gridLines` carries
+     *   both axis values per line from baseline to top.
      */
     function layoutChart(width, height, days) {
       const w = typeof width === 'number' && Number.isFinite(width) && width > 0 ? width : 320
@@ -132,8 +201,8 @@ window.__ModuleLoader__.load({
         maxTokens = Math.max(maxTokens, amount(day.tokens))
         maxCalls = Math.max(maxCalls, amount(day.calls))
       }
-      const tokenMax = niceMax(maxTokens)
-      const callMax = niceMax(maxCalls)
+      const axis = computeAxisScale(maxTokens, maxCalls)
+      const { intervals, tokenStep, tokenMax, callStep, callMax } = axis
       const slotW = count > 0 ? plot.w / count : plot.w
       const slots = []
       const bars = []
@@ -161,15 +230,15 @@ window.__ModuleLoader__.load({
         })
       }
       const gridLines = []
-      for (let step = 0; step < 4; step += 1) {
-        const fraction = step / 3
+      for (let index = 0; index <= intervals; index += 1) {
+        const fraction = index / intervals
         gridLines.push({
           y: plot.y + plot.h - plot.h * fraction,
-          tokens: tokenMax * fraction,
-          calls: callMax * fraction,
+          tokens: tokenStep * index,
+          calls: callStep * index,
         })
       }
-      return { width: w, height: h, plot, slots, bars, line, gridLines, tokenMax, callMax }
+      return { width: w, height: h, plot, slots, bars, line, gridLines, intervals, tokenStep, tokenMax, callStep, callMax }
     }
 
     /**
@@ -629,7 +698,8 @@ window.__ModuleLoader__.load({
       COLOR_TOKENS,
       FALLBACK_COLORS,
       MARGINS,
-      niceMax,
+      niceStep,
+      computeAxisScale,
       resolveChartColors,
       layoutChart,
       hitTestDay,
