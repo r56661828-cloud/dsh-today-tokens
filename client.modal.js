@@ -603,6 +603,10 @@ window.__ModuleLoader__.load({
         raf: null,
         first: false,
       }
+      // The original `days` index of the hovered details row (old → new),
+      // or null. Kept outside the chart hover store so row hover never
+      // shows or moves the tooltip, and chart hover never identifies a row.
+      let tableRowIndex = null
       const detailsListeners = new Set()
       let detailsExpanded = false
       const detailsEmit = () => {
@@ -853,6 +857,18 @@ window.__ModuleLoader__.load({
           hoverAnim.raf = requestAnimationFrame(stepHoverAnim)
         }
 
+        // One convergence point for the chart emphasis target: the chart's
+        // hover index has priority over the table row index, so enter/leave
+        // events from either surface cannot race each other. Only the
+        // chart-only hover animation is driven here — no tooltip pointer
+        // state, sizing, or hoverStore writes.
+        const syncHoverHighlight = () => {
+          const chartIndex = hoverStore.getSnapshot()
+          const index = chartIndex !== null ? chartIndex : tableRowIndex
+          const target = typeof index === 'number' && Number.isInteger(index) && index >= 0 ? index : null
+          startHoverAnim(hoverTargets(target), target)
+        }
+
         // Re-measure the tooltip only after a render commit (content swap,
         // data refresh), never during pointer movement.
         const measureTooltip = () => {
@@ -920,6 +936,7 @@ window.__ModuleLoader__.load({
             cleanup()
             // closing clears the transient states for the next open
             hoverStore.reset()
+            tableRowIndex = null
             detailsStore.reset()
             pointerState.x = pointerState.y = pointerState.width = pointerState.height = pointerState.minTop = null
             chartWidthRef.current = null
@@ -1071,7 +1088,15 @@ window.__ModuleLoader__.load({
           className: 'dtt-details-btn',
           'aria-expanded': expanded,
           'aria-controls': DETAILS_ID,
-          onClick: () => detailsStore.toggle(),
+          onClick: () => {
+            const wasExpanded = detailsStore.getSnapshot()
+            detailsStore.toggle()
+            // collapsing removes the rows: drop their highlight index too
+            if (wasExpanded) {
+              tableRowIndex = null
+              syncHoverHighlight()
+            }
+          },
         },
         h('span', null, expanded ? t('detailsHide') : t('detailsShow')),
         h('svg', {
@@ -1117,9 +1142,9 @@ window.__ModuleLoader__.load({
             const geometry = chart.layoutChart(width, height, daysRef.current)
             const hitIndex = chart.hitTestDay(geometry, x)
             hoverStore.set(hitIndex)
-            // the highlight rides its own weight animation; a same-slot
-            // move keeps the target and never restarts the fade
-            startHoverAnim(hoverTargets(hitIndex), hitIndex)
+            // the highlight rides its own weight animation; the shared
+            // helper keeps the chart hover dominant over any row hover
+            syncHoverHighlight()
             // the already-mounted card follows the pointer in place; a
             // hover-index change re-renders and positions from the state
             placeTooltip()
@@ -1191,8 +1216,8 @@ window.__ModuleLoader__.load({
             // keep the pointer coordinates: the card fades out in place —
             // clearing them here would snap it to (0,0) mid-transition
             hoverStore.set(null)
-            // the highlight fades out to all-zero weights
-            startHoverAnim(hoverTargets(null), null)
+            // fall back to a hovered details row, or fade out to zero weights
+            syncHoverHighlight()
           },
         },
         ...chartChildren,
@@ -1236,31 +1261,48 @@ window.__ModuleLoader__.load({
         // Details table: collapsed by default; expanded it lists the 7 days
         // newest first and gives the chart's hidden canvas an accessible,
         // exact-data equivalent.
-        const detailRows = [...days].reverse()
-        const dayLabel = (day) => (day.date === todayKey
-          ? t('todayDate', { d: format.formatMonthDay(day.date) })
-          : format.formatMonthDay(day.date))
+        const detailRows = days.map((day, dayIndex) => ({ day, dayIndex })).reverse()
         const detailsSection = h('div', {
           id: DETAILS_ID,
           className: 'dtt-details' + (expanded ? '' : ' dtt-details-closed'),
         },
         expanded
-          ? h('div', { className: 'dtt-details-scroll' },
-            h('table', { className: 'dtt-table' },
-              h('thead', null, h('tr', null,
-                h('th', { scope: 'col' }, t('colDate')),
-                h('th', { scope: 'col', className: 'dtt-th-num' }, t('colTokens')),
-                h('th', { scope: 'col', className: 'dtt-th-num' }, t('colCalls')),
-                h('th', { scope: 'col', className: 'dtt-th-num' }, t('colSuccess')),
-                h('th', { scope: 'col', className: 'dtt-th-num' }, t('colFailure')),
-              )),
-              h('tbody', null, ...detailRows.map((day) => h('tr', { key: day.date },
-                h('td', { className: 'dtt-td-date' }, dayLabel(day)),
-                h('td', { className: 'dtt-td-num' }, format.formatExact(day.tokens)),
-                h('td', { className: 'dtt-td-num' }, format.formatExact(day.calls)),
-                h('td', { className: 'dtt-td-num' }, format.formatExact(day.success)),
-                h('td', { className: 'dtt-td-num dtt-td-failure' }, format.formatExact(day.failure)),
-              ))),
+          ? h('div', { className: 'dtt-details-card' },
+            h('div', { className: 'dtt-details-scroll' },
+              h('table', { className: 'dtt-table' },
+                h('thead', null, h('tr', null,
+                  h('th', { scope: 'col' }, t('colDate')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colTokens')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colCalls')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colSuccess')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colFailure')),
+                )),
+                h('tbody', null, ...detailRows.map(({ day, dayIndex }) => {
+                  const isToday = day.date === todayKey
+                  const hasFailure = typeof day.failure === 'number' && day.failure > 0
+                  return h('tr', {
+                    key: day.date,
+                    ...(isToday ? { className: 'dtt-tr-today' } : {}),
+                    onPointerEnter: () => {
+                      tableRowIndex = dayIndex
+                      syncHoverHighlight()
+                    },
+                    onPointerLeave: () => {
+                      if (tableRowIndex === dayIndex) tableRowIndex = null
+                      syncHoverHighlight()
+                    },
+                  },
+                  h('td', { className: 'dtt-td-date' },
+                    h('span', { className: 'dtt-td-date-text' }, format.formatMonthDay(day.date)),
+                    ...(isToday ? [h('span', { className: 'dtt-today-chip' }, t('todayMark'))] : []),
+                  ),
+                  h('td', { className: 'dtt-td-num dtt-td-tokens' }, format.formatExact(day.tokens)),
+                  h('td', { className: 'dtt-td-num' }, format.formatExact(day.calls)),
+                  h('td', { className: 'dtt-td-num' }, format.formatExact(day.success)),
+                  h('td', { className: 'dtt-td-num ' + (hasFailure ? 'dtt-td-failure' : 'dtt-td-zero') }, format.formatExact(day.failure)),
+                  )
+                })),
+              ),
             ),
           )
           : null,
