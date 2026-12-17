@@ -711,6 +711,222 @@ function modalDeps(store, openStore) {
   }
 }
 
+/**
+ * Minimal stateful React + DOM + rAF stand-in for tests that need the
+ * modal's effects to actually run (open/close lifecycle, gauge sweep,
+ * hover animation). The harness restores every global it touches.
+ */
+function createStatefulModalHarness(store, openStore) {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  let hookCursor = 0
+  const refSlots = []
+  const pendingEffects = []
+  const statefulReact = {
+    createElement: harness.react.createElement,
+    useSyncExternalStore: harness.react.useSyncExternalStore,
+    useRef(value) {
+      const slot = hookCursor
+      hookCursor += 1
+      if (!refSlots[slot]) refSlots[slot] = { current: value }
+      return refSlots[slot]
+    },
+    useEffect(fn, deps) { pendingEffects.push({ fn, deps }) },
+  }
+  const deps = modalDeps(store, openStore)
+  const gaugeCalls = []
+  const gaugeSpy = {
+    ...deps.gauge,
+    drawGauge(ctx, size, rate, colors, progress) {
+      gaugeCalls.push({ rate, progress, argc: arguments.length })
+      return deps.gauge.drawGauge(ctx, size, rate, colors, progress)
+    },
+  }
+  const chartSpy = {
+    ...deps.chart,
+    drawChart() {},
+  }
+  const Modal = createModalComponent({
+    ...deps,
+    React: statefulReact,
+    gauge: gaugeSpy,
+    chart: chartSpy,
+  })
+
+  const makeCanvas = (clientWidth, clientHeight) => {
+    const state = { widthSets: 0, heightSets: 0, clearRects: 0 }
+    const ctx = {
+      clearRect() { state.clearRects += 1 },
+      fillRect() {},
+      fillText() {},
+      arc() {},
+      fill() {},
+      stroke() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      setTransform() {},
+      set globalAlpha(value) { this._globalAlpha = value },
+      get globalAlpha() { return this._globalAlpha },
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: '',
+      font: '',
+      textAlign: '',
+    }
+    let width = 0
+    let height = 0
+    const canvas = {
+      get clientWidth() { return clientWidth },
+      get clientHeight() { return clientHeight },
+      state,
+      getContext: () => ctx,
+      addEventListener: () => {},
+    }
+    Object.defineProperty(canvas, 'width', {
+      get: () => width,
+      set: (value) => { width = value; state.widthSets += 1 },
+    })
+    Object.defineProperty(canvas, 'height', {
+      get: () => height,
+      set: (value) => { height = value; state.heightSets += 1 },
+    })
+    return canvas
+  }
+  const gaugeCanvas = makeCanvas(120, 120)
+  const chartCanvas = makeCanvas(560, 180)
+  const tooltip = { style: {}, offsetWidth: 150, offsetHeight: 110 }
+  const chartBlock = {
+    clientWidth: 560,
+    clientHeight: 180,
+    getBoundingClientRect: () => ({ width: 560, height: 180, top: 200 }),
+  }
+  const dialog = {
+    clientTop: 0,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    contains: () => true,
+    focus: () => {},
+    getBoundingClientRect: () => ({ width: 560, height: 400, top: 50 }),
+  }
+  const bindRefs = (node) => {
+    if (!node || typeof node !== 'object') return
+    const ref = node.props && node.props.ref
+    const className = node.props && typeof node.props.className === 'string' ? node.props.className : ''
+    if (ref) {
+      if (node.tag === 'canvas' && className.includes('dtt-gauge-canvas')) ref.current = gaugeCanvas
+      else if (node.tag === 'canvas' && className.includes('dtt-chart-canvas')) ref.current = chartCanvas
+      else if (className.includes('dtt-tooltip')) ref.current = tooltip
+      else if (className === 'dtt-chart') ref.current = chartBlock
+      else if (className.includes('dtt-dialog')) ref.current = dialog
+    }
+    for (const child of node.children || []) bindRefs(child)
+  }
+  const render = () => {
+    hookCursor = 0
+    pendingEffects.length = 0
+    const tree = Modal()
+    bindRefs(tree)
+    return { tree, effects: pendingEffects.splice(0) }
+  }
+  const effectDeps = []
+  const effectCleanups = []
+  const runEffects = (rendered, first = false) => {
+    rendered.effects.forEach((effect, index) => {
+      if (effect.deps === undefined) {
+        const cleanup = effect.fn()
+        if (typeof cleanup === 'function') effectCleanups[index] = cleanup
+        return
+      }
+      const previous = effectDeps[index]
+      const changed = first || !previous || effect.deps.length !== previous.length
+        || effect.deps.some((value, slot) => !Object.is(value, previous[slot]))
+      if (!changed) return
+      const oldCleanup = effectCleanups[index]
+      effectCleanups[index] = undefined
+      if (typeof oldCleanup === 'function') oldCleanup()
+      const cleanup = effect.fn()
+      if (typeof cleanup === 'function') effectCleanups[index] = cleanup
+      effectDeps[index] = effect.deps
+    })
+  }
+
+  const mutationCallbacks = []
+  const resizeCallbacks = []
+  class FakeMutationObserver {
+    constructor(callback) { this.callback = callback; mutationCallbacks.push(callback) }
+    observe() {}
+    disconnect() {}
+  }
+  class FakeResizeObserver {
+    constructor(callback) { this.callback = callback; resizeCallbacks.push(callback) }
+    observe() {}
+    disconnect() {}
+  }
+  const savedDocument = globalThis.document
+  const savedMutationObserver = globalThis.MutationObserver
+  const savedResizeObserver = globalThis.ResizeObserver
+  const savedRaf = globalThis.requestAnimationFrame
+  const savedCancelRaf = globalThis.cancelAnimationFrame
+  const savedMatchMedia = globalThis.matchMedia
+  globalThis.MutationObserver = FakeMutationObserver
+  globalThis.ResizeObserver = FakeResizeObserver
+  globalThis.document = {
+    createElement: () => ({ style: {} }),
+    body: { appendChild: () => {}, removeChild: () => {} },
+    documentElement: {},
+    defaultView: {
+      devicePixelRatio: 1,
+      getComputedStyle: () => ({ getPropertyValue: () => '#123456' }),
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  }
+  const rafCallbacks = new Map()
+  const canceledRaf = []
+  let nextRafId = 0
+  globalThis.requestAnimationFrame = (callback) => {
+    nextRafId += 1
+    rafCallbacks.set(nextRafId, callback)
+    return nextRafId
+  }
+  globalThis.cancelAnimationFrame = (id) => {
+    canceledRaf.push(id)
+    rafCallbacks.delete(id)
+  }
+  const runRaf = (timestamp) => {
+    const callbacks = [...rafCallbacks.values()]
+    rafCallbacks.clear()
+    for (const callback of callbacks) callback(timestamp)
+    return callbacks.length
+  }
+  const restore = () => {
+    globalThis.document = savedDocument
+    globalThis.MutationObserver = savedMutationObserver
+    globalThis.ResizeObserver = savedResizeObserver
+    globalThis.requestAnimationFrame = savedRaf
+    globalThis.cancelAnimationFrame = savedCancelRaf
+    if (savedMatchMedia === undefined) delete globalThis.matchMedia
+    else globalThis.matchMedia = savedMatchMedia
+  }
+  return {
+    Modal,
+    render,
+    runEffects,
+    runRaf,
+    restore,
+    gaugeCalls,
+    gaugeCanvas,
+    chartCanvas,
+    rafCallbacks,
+    canceledRaf,
+    resizeCallbacks,
+    mutationCallbacks,
+  }
+}
+
 function findTag(node, tag, found = []) {
   if (!node || typeof node !== 'object') return found
   if (node.tag === tag) found.push(node)
@@ -803,11 +1019,13 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   // repaints the canvases even when the success rate is unchanged, and
   // hover changes stay on the chart-only animation path (no full redraw)
   const withDeps = harness.effects.filter((entry) => entry.deps !== undefined)
-  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [1, 3])
+  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [2, 1, 3])
   assert.equal(withDeps[0].deps[0], true) // open
+  assert.equal(withDeps[0].deps[1], true) // loaded (the gauge sweep starts once data paints)
   assert.equal(withDeps[1].deps[0], true) // open
-  assert.equal(withDeps[1].deps[1], store.getSnapshot()) // the snapshot itself
-  assert.equal(withDeps[1].deps[2], false) // details expanded
+  assert.equal(withDeps[2].deps[0], true) // open
+  assert.equal(withDeps[2].deps[1], store.getSnapshot()) // the snapshot itself
+  assert.equal(withDeps[2].deps[2], false) // details expanded
   const withoutDeps = harness.effects.filter((entry) => entry.deps === undefined)
   assert.equal(withoutDeps.length, 1) // only the drawRef sync effect runs every render
 
@@ -1524,6 +1742,13 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     }
     const initial = render()
     runRenderEffects(initial, true)
+    // Let the gauge's open sweep finish before measuring the chart-only
+    // hover loop: the two animations own separate rAF handles.
+    assert.equal(rafCallbacks.size, 1, 'opening schedules only the gauge sweep')
+    const gaugeFrame = [...rafCallbacks.values()][0]
+    rafCallbacks.clear()
+    gaugeFrame(performance.now() + 2000)
+    assert.equal(rafCallbacks.size, 0, 'the gauge sweep completes with no further frames')
     assert.equal(resizeCallbacks.length, 1, 'one resize observer watches the mounted canvases')
     const chartBlockNode = findTag(initial.tree, 'div').find((node) => node.props.className === 'dtt-chart')
     assert.ok(chartBlockNode, 'the chart pointer surface exists')
@@ -1797,7 +2022,7 @@ async function createReadyStoreWithDays() {
   return store
 }
 
-test('gauge: success rate math and canvas drawing use arcs and strokes', async () => {
+test('gauge: success rate math, track and progress arcs, with no tick marks', async () => {
   const gauge = harness.mods.get('client.gauge.js').exports
   assert.equal(gauge.successRate(38, 2), 0.95)
   assert.equal(gauge.successRate(0, 0), null)
@@ -1806,28 +2031,76 @@ test('gauge: success rate math and canvas drawing use arcs and strokes', async (
   const arcs = []
   const strokes = []
   const transforms = []
+  let moveToCalls = 0
+  let lineToCalls = 0
   const ctx = {
     arc: (...args) => arcs.push(args),
     stroke: () => strokes.push(1),
     beginPath: () => {},
     setTransform: (...args) => transforms.push(args),
     clearRect: () => {},
-    moveTo: () => {},
-    lineTo: () => {},
+    moveTo: () => { moveToCalls += 1 },
+    lineTo: () => { lineToCalls += 1 },
     save: () => {},
     restore: () => {},
   }
   const colors = { success: '#0a0', error: '#a00', track: '#ccc', text: '#333' }
   gauge.drawGauge(ctx, 132, 0.95, colors)
-  assert.ok(arcs.length >= 2, 'a track arc and a progress arc are drawn')
-  assert.ok(strokes.length >= 2, 'the ticks and each arc are stroked')
+  assert.equal(moveToCalls, 0, 'the 24 radial tick marks are gone (no moveTo spokes)')
+  assert.equal(lineToCalls, 0, 'the 24 radial tick marks are gone (no lineTo spokes)')
+  assert.equal(arcs.length, 3, 'track + failure + success arcs are drawn')
+  assert.equal(strokes.length, 3, 'only the track and the two arcs are stroked')
   arcs.forEach((call) => assert.equal(call.length, 5)) // arc(x, y, r, start, end)
+  const fullCircle = Math.PI * 2
+  const start = -Math.PI / 2
+  assert.equal(arcs[0][3], 0, 'the track is the full circle')
+  assert.equal(arcs[0][4], fullCircle)
+  assert.ok(Math.abs(arcs[1][3] - (start + fullCircle * 0.95)) < 1e-9, 'failure arc starts after success')
+  assert.ok(Math.abs(arcs[1][4] - (start + fullCircle)) < 1e-9, 'failure arc ends at full circle')
+  assert.equal(arcs[2][3], start, 'success arc starts at the top')
+  assert.ok(Math.abs(arcs[2][4] - (start + fullCircle * 0.95)) < 1e-9, 'success arc ends at the rate')
 
-  // zero calls: only the ticks and the track are drawn, no progress arc
+  // default progress is 1, matching an explicit progress of 1 exactly
+  const defaultArcs = arcs.map((call) => [...call])
+  arcs.length = 0
+  strokes.length = 0
+  gauge.drawGauge(ctx, 132, 0.95, colors, 1)
+  assert.deepEqual(arcs, defaultArcs, 'progress=1 matches the default full draw')
+  assert.equal(strokes.length, 3)
+
+  // mid-progress truncates both arcs around the circle from the top
+  arcs.length = 0
+  strokes.length = 0
+  gauge.drawGauge(ctx, 132, 0.95, colors, 0.5)
+  assert.equal(arcs.length, 3)
+  assert.equal(strokes.length, 3)
+  assert.equal(arcs[0][4], fullCircle, 'the track stays complete')
+  assert.ok(Math.abs(arcs[1][3] - (start + fullCircle * 0.95 * 0.5)) < 1e-9)
+  assert.ok(Math.abs(arcs[1][4] - (start + fullCircle * 0.5)) < 1e-9)
+  assert.equal(arcs[2][3], start)
+  assert.ok(Math.abs(arcs[2][4] - (start + fullCircle * 0.95 * 0.5)) < 1e-9)
+
+  // progress 0 draws only the full track
+  arcs.length = 0
+  strokes.length = 0
+  gauge.drawGauge(ctx, 132, 0.95, colors, 0)
+  assert.equal(arcs.length, 1, 'progress 0 leaves only the track')
+  assert.equal(strokes.length, 1)
+  assert.equal(arcs[0][4], fullCircle)
+
+  // zero calls: only the full track is drawn, no progress arc
   arcs.length = 0
   strokes.length = 0
   gauge.drawGauge(ctx, 132, null, colors)
   assert.equal(arcs.length, 1)
+  assert.equal(strokes.length, 1)
+  assert.equal(arcs[0][4], fullCircle)
+
+  // a clean day (rate 1) draws the track and only the success arc
+  arcs.length = 0
+  strokes.length = 0
+  gauge.drawGauge(ctx, 132, 1, colors)
+  assert.equal(arcs.length, 2)
   assert.equal(strokes.length, 2)
 })
 
@@ -1841,6 +2114,198 @@ test('gauge: colors resolve from theme tokens through an injected reader', async
   assert.equal(colors.success, '#12c48b')
   assert.equal(colors.error, '#e5484d')
   assert.ok(colors.track && colors.text, 'track and text have fallbacks')
+})
+
+test('modal: the gauge sweep plays once per open and ignores refresh, view switch, resize and theme changes', async () => {
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+  const store = createTodayTokensStore({
+    fetchImpl: fakeFetch([
+      { body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS } },
+      { body: { ok: true, date: '2026-12-15', tokens: 160, calls: 5, success: 4, failure: 1, days: WEEK_DAYS } },
+      { body: { ok: true, date: '2026-12-15', tokens: 200, calls: 6, success: 5, failure: 1, days: WEEK_DAYS } },
+    ]),
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore)
+  try {
+    const base = performance.now()
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    assert.ok(env.gaugeCalls.length >= 1, 'opening paints the gauge')
+    assert.equal(env.gaugeCalls[0].progress, 0, 'the sweep starts empty (track only)')
+    assert.ok(env.gaugeCalls.every((call) => call.progress < 1), 'no full ring before the animation advances')
+    assert.equal(env.rafCallbacks.size, 1, 'opening schedules exactly one gauge frame')
+    const firstRafId = [...env.rafCallbacks.keys()][0]
+
+    // advance partway through the sweep
+    env.runRaf(base + 200)
+    const mid = env.gaugeCalls.at(-1).progress
+    assert.ok(mid > 0 && mid < 1, `mid-sweep progress is partial (got ${mid})`)
+    assert.equal(env.rafCallbacks.size, 1, 'the gauge keeps one frame scheduled mid-sweep')
+    const nextRafId = [...env.rafCallbacks.keys()][0]
+    assert.notEqual(nextRafId, firstRafId, 'each frame schedules a fresh handle')
+
+    // a polling snapshot refresh mid-sweep repaints at the live progress
+    // and must not restart the sweep or schedule a second frame loop
+    const callsBeforeRefresh = env.gaugeCalls.length
+    await store.refresh()
+    const refreshed = env.render()
+    env.runEffects(refreshed)
+    assert.ok(env.gaugeCalls.length > callsBeforeRefresh, 'the refresh repaints the gauge')
+    assert.ok(
+      env.gaugeCalls.slice(callsBeforeRefresh).every((call) => call.progress === mid),
+      'refresh repaints at the live progress instead of restarting at 0',
+    )
+    assert.equal(env.rafCallbacks.size, 1, 'refresh does not schedule a second gauge sweep')
+    assert.equal([...env.rafCallbacks.keys()][0], nextRafId, 'the original gauge frame handle stays owned by the sweep')
+
+    // finish the sweep: the final frame paints progress 1 and stops
+    env.runRaf(base + 1000)
+    assert.equal(env.gaugeCalls.at(-1).progress, 1, 'the sweep ends at full progress')
+    assert.equal(env.rafCallbacks.size, 0, 'no frame remains after the sweep completes')
+
+    // a later polling refresh (rate changed) still does not replay it
+    const callsBeforeLaterRefresh = env.gaugeCalls.length
+    await store.refresh()
+    const laterRefresh = env.render()
+    env.runEffects(laterRefresh)
+    assert.ok(env.gaugeCalls.length > callsBeforeLaterRefresh)
+    assert.ok(env.gaugeCalls.slice(callsBeforeLaterRefresh).every((call) => call.progress === 1))
+    assert.equal(env.rafCallbacks.size, 0, 'a completed sweep is not restarted by polling')
+
+    // switching to the details view and back redraws the gauge at 1
+    const detailsBtn = findTag(laterRefresh.tree, 'button')
+      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    assert.ok(detailsBtn)
+    const callsBeforeDetails = env.gaugeCalls.length
+    detailsBtn.props.onClick()
+    const detailsTree = env.render()
+    env.runEffects(detailsTree)
+    assert.ok(env.gaugeCalls.length > callsBeforeDetails)
+    assert.ok(env.gaugeCalls.slice(callsBeforeDetails).every((call) => call.progress === 1))
+    assert.equal(env.rafCallbacks.size, 0, 'entering details does not replay the sweep')
+    const backBtn = findTag(detailsTree.tree, 'button')
+      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    assert.ok(backBtn)
+    const callsBeforeBack = env.gaugeCalls.length
+    backBtn.props.onClick()
+    const backTree = env.render()
+    env.runEffects(backTree)
+    assert.ok(env.gaugeCalls.length > callsBeforeBack)
+    assert.ok(env.gaugeCalls.slice(callsBeforeBack).every((call) => call.progress === 1))
+    assert.equal(env.rafCallbacks.size, 0, 'returning to the chart does not replay the sweep')
+
+    // resize and theme-change repaints keep the finished state
+    const callsBeforeResize = env.gaugeCalls.length
+    env.resizeCallbacks[0]()
+    assert.ok(env.gaugeCalls.length > callsBeforeResize)
+    assert.equal(env.gaugeCalls.at(-1).progress, 1)
+    assert.equal(env.rafCallbacks.size, 0, 'resize does not replay the sweep')
+    const callsBeforeTheme = env.gaugeCalls.length
+    env.mutationCallbacks[0]()
+    assert.ok(env.gaugeCalls.length > callsBeforeTheme)
+    assert.equal(env.gaugeCalls.at(-1).progress, 1)
+    assert.equal(env.rafCallbacks.size, 0, 'theme change does not replay the sweep')
+
+    // closing ends the open cycle; reopening plays the sweep again
+    openStore.close()
+    const closed = env.render()
+    env.runEffects(closed)
+    const base2 = performance.now()
+    openStore.toggle()
+    const reopened = env.render()
+    env.runEffects(reopened)
+    assert.equal(env.rafCallbacks.size, 1, 'reopening starts a fresh gauge sweep')
+    assert.equal(env.gaugeCalls.at(-1).progress, 0, 'the fresh sweep restarts from empty')
+    env.runRaf(base2 + 200)
+    assert.ok(env.gaugeCalls.at(-1).progress > 0 && env.gaugeCalls.at(-1).progress < 1)
+
+    // closing mid-sweep cancels that gauge frame and leaves no scheduled callback
+    const activeId = [...env.rafCallbacks.keys()][0]
+    openStore.close()
+    const closedMid = env.render()
+    env.runEffects(closedMid)
+    assert.equal(env.rafCallbacks.size, 0, 'closing cancels the in-flight gauge frame')
+    assert.ok(env.canceledRaf.includes(activeId), 'the gauge rAF handle is cancelled on close')
+
+    // reopening after a cancelled sweep still animates from 0 to 1
+    const base3 = performance.now()
+    openStore.toggle()
+    const reopenedAgain = env.render()
+    env.runEffects(reopenedAgain)
+    assert.equal(env.rafCallbacks.size, 1, 'reopening after a cancelled sweep starts again')
+    assert.equal(env.gaugeCalls.at(-1).progress, 0)
+    env.runRaf(base3 + 1000)
+    assert.equal(env.gaugeCalls.at(-1).progress, 1)
+    assert.equal(env.rafCallbacks.size, 0)
+  } finally {
+    env.restore()
+  }
+})
+
+test('modal: a loading open starts the gauge sweep only when ready data paints', async () => {
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS },
+  })
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore)
+  try {
+    openStore.toggle()
+    const loading = env.render()
+    env.runEffects(loading, true)
+    assert.equal(findTag(loading.tree, 'canvas').length, 0, 'loading renders no gauge canvas')
+    assert.equal(env.gaugeCalls.length, 0, 'the gauge is not drawn while loading')
+    assert.equal(env.rafCallbacks.size, 0, 'no gauge animation is scheduled while loading')
+
+    await store.refresh()
+    const base = performance.now()
+    const ready = env.render()
+    env.runEffects(ready)
+    assert.ok(findTag(ready.tree, 'canvas').length >= 2, 'ready data mounts the gauge and chart canvases')
+    assert.ok(env.gaugeCalls.length >= 1, 'ready data paints the gauge')
+    assert.equal(env.gaugeCalls[0].progress, 0, 'the sweep starts from empty when the data arrives')
+    assert.equal(env.rafCallbacks.size, 1, 'data arrival schedules the gauge sweep')
+    env.runRaf(base + 1000)
+    assert.equal(env.gaugeCalls.at(-1).progress, 1)
+    assert.equal(env.rafCallbacks.size, 0)
+  } finally {
+    env.restore()
+  }
+})
+
+test('modal: reduced motion and a missing rAF paint the final gauge without scheduling frames', async () => {
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore)
+  try {
+    globalThis.matchMedia = () => ({ matches: true })
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    assert.equal(env.rafCallbacks.size, 0, 'reduced motion schedules no gauge frame')
+    assert.ok(env.gaugeCalls.length >= 1)
+    assert.ok(env.gaugeCalls.every((call) => call.progress === 1), 'reduced motion paints the final arcs directly')
+    openStore.close()
+    const closed = env.render()
+    env.runEffects(closed)
+
+    // no requestAnimationFrame at all: same direct final paint, no throw
+    globalThis.matchMedia = () => ({ matches: false })
+    globalThis.requestAnimationFrame = undefined
+    openStore.toggle()
+    const reopened = env.render()
+    env.runEffects(reopened)
+    assert.equal(env.rafCallbacks.size, 0, 'a missing rAF schedules no gauge frame')
+    assert.ok(env.gaugeCalls.length >= 1)
+    assert.ok(env.gaugeCalls.every((call) => call.progress === 1), 'a missing rAF paints the final arcs directly')
+  } finally {
+    env.restore()
+  }
 })
 
 test('modal lifecycle: cleanup restores focus once and disconnects the observers', async () => {

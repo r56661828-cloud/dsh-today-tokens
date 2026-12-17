@@ -21,6 +21,9 @@ window.__ModuleLoader__.load({
     /** Size of the gauge canvas in CSS pixels (matches the CSS rule). */
     const GAUGE_SIZE = 120
 
+    /** Duration of the gauge's open sweep in milliseconds. */
+    const GAUGE_SWEEP_MS = 650
+
     /**
      * Rendered chart height in CSS pixels (matches the CSS rule). 223px +
      * the 16px legend line + the 10px week-chart gap = 249px, the details
@@ -607,6 +610,16 @@ window.__ModuleLoader__.load({
         raf: null,
         first: false,
       }
+      // The gauge's open sweep: progress eases from 0 to 1 once per open
+      // cycle over GAUGE_SWEEP_MS. Like hoverAnim it lives in the closure so
+      // frames never re-render, and it owns a separate rAF handle from the
+      // chart hover loop. Closed resets it for the next open.
+      const gaugeAnim = {
+        progress: 0,
+        played: false,
+        start: 0,
+        raf: null,
+      }
       const detailsListeners = new Set()
       let detailsExpanded = false
       const detailsEmit = () => {
@@ -649,6 +662,7 @@ window.__ModuleLoader__.load({
         const chartBlockRef = R.useRef(null)
         const drawRef = R.useRef(null)
         const drawChartRef = R.useRef(null)
+        const drawGaugeRef = R.useRef(null)
         const daysRef = R.useRef([])
         const titleId = 'dtt-modal-title'
 
@@ -701,7 +715,7 @@ window.__ModuleLoader__.load({
           const ctx = canvas.getContext('2d')
           if (!ctx) return
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-          gauge.drawGauge(ctx, size, rate, colors)
+          gauge.drawGauge(ctx, size, rate, colors, gaugeAnim.progress)
         }
 
         const drawChartCanvas = () => {
@@ -775,6 +789,49 @@ window.__ModuleLoader__.load({
           if (!detailsStore.getSnapshot()) {
             pointerState.minTop = tooltipMinTop(chartBlockRef.current, dialogRef.current)
           }
+        }
+
+        // --- the gauge sweep (canvas only, its own rAF handle) ---
+        const paintGauge = () => {
+          if (drawGaugeRef.current) drawGaugeRef.current()
+        }
+        const stopGaugeAnim = () => {
+          if (gaugeAnim.raf !== null && typeof cancelAnimationFrame === 'function') {
+            try {
+              cancelAnimationFrame(gaugeAnim.raf)
+            } catch { /* the handle is already gone */ }
+          }
+          gaugeAnim.raf = null
+        }
+        const resetGaugeAnim = () => {
+          stopGaugeAnim()
+          gaugeAnim.progress = 0
+          gaugeAnim.played = false
+        }
+        const stepGaugeAnim = (timestamp) => {
+          gaugeAnim.raf = null
+          const now = typeof timestamp === 'number' && Number.isFinite(timestamp) ? timestamp : nowMs()
+          const elapsed = Math.max(0, now - gaugeAnim.start)
+          const t = Math.min(1, elapsed / GAUGE_SWEEP_MS)
+          // cubic ease-out
+          gaugeAnim.progress = t >= 1 ? 1 : 1 - Math.pow(1 - t, 3)
+          paintGauge()
+          if (t < 1 && typeof requestAnimationFrame === 'function') {
+            gaugeAnim.raf = requestAnimationFrame(stepGaugeAnim)
+          }
+        }
+        const startGaugeAnim = () => {
+          if (gaugeAnim.played) return
+          gaugeAnim.played = true
+          gaugeAnim.progress = 0
+          if (reducedMotionPref() || typeof requestAnimationFrame !== 'function') {
+            gaugeAnim.progress = 1
+            paintGauge()
+            return
+          }
+          gaugeAnim.start = nowMs()
+          paintGauge()
+          gaugeAnim.raf = requestAnimationFrame(stepGaugeAnim)
         }
 
         // --- the hover highlight animation (canvas only, no React state) ---
@@ -936,9 +993,23 @@ window.__ModuleLoader__.load({
         R.useEffect(() => {
           drawRef.current = draw
           drawChartRef.current = drawChartCanvas
+          drawGaugeRef.current = drawGauge
           measureTooltip()
           placeTooltip()
         })
+
+        // Start the gauge sweep once per open cycle, as soon as the gauge
+        // actually paints (immediately when opening with ready data, or when
+        // a loading open receives its snapshot). Polling refreshes, view
+        // switches, resize and theme repaints leave the deps untouched, so
+        // they never replay it; close cancels the frame and resets state.
+        R.useEffect(() => {
+          if (!open || !loaded) return undefined
+          startGaugeAnim()
+          return () => {
+            resetGaugeAnim()
+          }
+        }, [open, loaded])
 
         // Dialog lifecycle: focus, Esc/Tab, redraw observers — mounted once
         // per open/close cycle, never on polling re-renders. The wire-up
@@ -968,6 +1039,7 @@ window.__ModuleLoader__.load({
             cleanup()
             // closing clears the transient states for the next open
             clearChartHover()
+            resetGaugeAnim()
             detailsStore.reset()
             chartWidthRef.current = null
             chartHeightRef.current = null

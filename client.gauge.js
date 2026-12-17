@@ -65,15 +65,18 @@ window.__ModuleLoader__.load({
     /**
      * Draw the dashboard gauge ring.
      *
-     * One full track circle, then the success arc from the top; the failure
-     * remainder (when any) follows in the error color. Round caps, a few
-     * radial tick marks, no animation here — the component drives redraws.
+     * One full track circle, then the failure and success arcs sweeping
+     * clockwise from the top with round caps; there are no tick marks. The
+     * optional `progress` (0..1, default 1) scales the swept angle so the
+     * component can animate the sweep on open; at 1 the geometry is the
+     * full success/failure ring.
      * @param ctx - canvas 2D context (or anything with the same calls).
      * @param size - rendered box size in CSS pixels.
      * @param rate - 0..1 success fraction, or `null` for "no calls".
      * @param colors - `{ success, error, track, text }`.
+     * @param progress - optional 0..1 sweep progress (default 1).
      */
-    function drawGauge(ctx, size, rate, colors) {
+    function drawGauge(ctx, size, rate, colors, progress) {
       const box = typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : 132
       const cx = box / 2
       const cy = box / 2
@@ -81,19 +84,11 @@ window.__ModuleLoader__.load({
       const radius = cx - lineWidth / 2 - 2
       const start = -Math.PI / 2 // from the top, clockwise
       const fullCircle = Math.PI * 2
+      const swept = typeof progress === 'number' && Number.isFinite(progress)
+        ? Math.min(1, Math.max(0, progress))
+        : 1
 
       ctx.clearRect(0, 0, box, box)
-
-      // tick marks: a subtle ring of spokes under the arcs
-      ctx.beginPath()
-      for (let step = 0; step < 24; step += 1) {
-        const angle = start + (fullCircle * step) / 24
-        ctx.moveTo(cx + Math.cos(angle) * (radius - lineWidth * 0.9), cy + Math.sin(angle) * (radius - lineWidth * 0.9))
-        ctx.lineTo(cx + Math.cos(angle) * (radius - lineWidth * 1.5), cy + Math.sin(angle) * (radius - lineWidth * 1.5))
-      }
-      ctx.strokeStyle = colors.text
-      ctx.lineWidth = 1
-      ctx.stroke()
 
       // the full track
       ctx.beginPath()
@@ -105,18 +100,20 @@ window.__ModuleLoader__.load({
 
       if (rate !== null && rate !== undefined && typeof rate === 'number' && Number.isFinite(rate)) {
         const clamped = Math.min(1, Math.max(0, rate))
-        // the failure remainder sits under the success arc's end
-        const failureShare = 1 - clamped
+        // the success/failure arcs grow together from the top; the failure
+        // segment trails the success segment at the sweep's leading edge
+        const successShare = clamped * swept
+        const failureShare = (1 - clamped) * swept
         if (failureShare > 0.0001 && colors.error) {
           ctx.beginPath()
           ctx.strokeStyle = colors.error
-          ctx.arc(cx, cy, radius, start + fullCircle * clamped, start + fullCircle)
+          ctx.arc(cx, cy, radius, start + fullCircle * successShare, start + fullCircle * swept)
           ctx.stroke()
         }
-        if (clamped > 0.0001) {
+        if (successShare > 0.0001) {
           ctx.beginPath()
           ctx.strokeStyle = colors.success
-          ctx.arc(cx, cy, radius, start, start + fullCircle * clamped)
+          ctx.arc(cx, cy, radius, start, start + fullCircle * successShare)
           ctx.stroke()
         }
       }
