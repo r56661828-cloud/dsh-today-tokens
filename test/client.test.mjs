@@ -741,9 +741,12 @@ function createStatefulModalHarness(store, openStore) {
       return deps.gauge.drawGauge(ctx, size, rate, colors, progress)
     },
   }
+  const chartCalls = []
   const chartSpy = {
     ...deps.chart,
-    drawChart() {},
+    drawChart(ctx, geometry, days, options) {
+      chartCalls.push({ options, geometry, days })
+    },
   }
   const Modal = createModalComponent({
     ...deps,
@@ -795,6 +798,7 @@ function createStatefulModalHarness(store, openStore) {
   }
   const gaugeCanvas = makeCanvas(120, 120)
   const chartCanvas = makeCanvas(560, 180)
+  const gaugeCenter = { textContent: '' }
   const tooltip = { style: {}, offsetWidth: 150, offsetHeight: 110 }
   const chartBlock = {
     clientWidth: 560,
@@ -815,6 +819,7 @@ function createStatefulModalHarness(store, openStore) {
     const className = node.props && typeof node.props.className === 'string' ? node.props.className : ''
     if (ref) {
       if (node.tag === 'canvas' && className.includes('dtt-gauge-canvas')) ref.current = gaugeCanvas
+      else if (className.includes('dtt-gauge-center')) ref.current = gaugeCenter
       else if (node.tag === 'canvas' && className.includes('dtt-chart-canvas')) ref.current = chartCanvas
       else if (className.includes('dtt-tooltip')) ref.current = tooltip
       else if (className === 'dtt-chart') ref.current = chartBlock
@@ -918,7 +923,9 @@ function createStatefulModalHarness(store, openStore) {
     runRaf,
     restore,
     gaugeCalls,
+    chartCalls,
     gaugeCanvas,
+    gaugeCenter,
     chartCanvas,
     rafCallbacks,
     canceledRaf,
@@ -1019,13 +1026,16 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   // repaints the canvases even when the success rate is unchanged, and
   // hover changes stay on the chart-only animation path (no full redraw)
   const withDeps = harness.effects.filter((entry) => entry.deps !== undefined)
-  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [2, 1, 3])
+  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [2, 3, 1, 3])
   assert.equal(withDeps[0].deps[0], true) // open
   assert.equal(withDeps[0].deps[1], true) // loaded (the gauge sweep starts once data paints)
   assert.equal(withDeps[1].deps[0], true) // open
+  assert.equal(withDeps[1].deps[1], true) // loaded (the chart draw starts once data paints)
+  assert.equal(withDeps[1].deps[2], false) // details expanded (returning replays the draw)
   assert.equal(withDeps[2].deps[0], true) // open
-  assert.equal(withDeps[2].deps[1], store.getSnapshot()) // the snapshot itself
-  assert.equal(withDeps[2].deps[2], false) // details expanded
+  assert.equal(withDeps[3].deps[0], true) // open
+  assert.equal(withDeps[3].deps[1], store.getSnapshot()) // the snapshot itself
+  assert.equal(withDeps[3].deps[2], false) // details expanded
   const withoutDeps = harness.effects.filter((entry) => entry.deps === undefined)
   assert.equal(withoutDeps.length, 1) // only the drawRef sync effect runs every render
 
@@ -1726,6 +1736,7 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
   globalThis.cancelAnimationFrame = (id) => { rafCallbacks.delete(id) }
   try {
     const effectDeps = []
+    const effectCleanups = []
     const runRenderEffects = (rendered, first = false) => {
       rendered.effects.forEach((effect, index) => {
         if (effect.deps === undefined) {
@@ -1736,7 +1747,11 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
         const changed = first || !previous || effect.deps.length !== previous.length
           || effect.deps.some((value, slot) => !Object.is(value, previous[slot]))
         if (!changed) return
-        effect.fn()
+        const oldCleanup = effectCleanups[index]
+        effectCleanups[index] = undefined
+        if (typeof oldCleanup === 'function') oldCleanup()
+        const cleanup = effect.fn()
+        if (typeof cleanup === 'function') effectCleanups[index] = cleanup
         effectDeps[index] = effect.deps
       })
     }
@@ -1744,11 +1759,11 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     runRenderEffects(initial, true)
     // Let the gauge's open sweep finish before measuring the chart-only
     // hover loop: the two animations own separate rAF handles.
-    assert.equal(rafCallbacks.size, 1, 'opening schedules only the gauge sweep')
-    const gaugeFrame = [...rafCallbacks.values()][0]
+    assert.equal(rafCallbacks.size, 2, 'opening schedules the gauge sweep and the chart draw')
+    const openFrames = [...rafCallbacks.values()]
     rafCallbacks.clear()
-    gaugeFrame(performance.now() + 2000)
-    assert.equal(rafCallbacks.size, 0, 'the gauge sweep completes with no further frames')
+    for (const frame of openFrames) frame(performance.now() + 2000)
+    assert.equal(rafCallbacks.size, 0, 'both open animations complete with no further frames')
     assert.equal(resizeCallbacks.length, 1, 'one resize observer watches the mounted canvases')
     const chartBlockNode = findTag(initial.tree, 'div').find((node) => node.props.className === 'dtt-chart')
     assert.ok(chartBlockNode, 'the chart pointer surface exists')
@@ -1851,7 +1866,14 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     runRenderEffects(returned)
     assert.equal(drawGeometries.at(-1).width, 600, 'returning to the chart measures its live width')
     assert.equal(drawGeometries.at(-1).height, 180)
-    assert.equal(chartCanvas.state.clearRects, chartPaintsBeforeDetails + 1)
+    assert.ok(chartCanvas.state.clearRects > chartPaintsBeforeDetails, 'returning repaints the chart')
+    assert.equal(drawOptions.at(-1).progress, 0, 'returning restarts the chart draw from zero')
+    assert.equal(rafCallbacks.size, 2, 'returning schedules the gauge sweep and the chart draw')
+    const returnedFrames = [...rafCallbacks.values()]
+    rafCallbacks.clear()
+    for (const frame of returnedFrames) frame(performance.now() + 2000)
+    assert.equal(rafCallbacks.size, 0, 'both returned animations complete')
+    assert.equal(drawOptions.at(-1).progress, 1, 'the returned chart draw ends at full progress')
     assert.equal(chartCanvas.state.widthSets, 1, 'the canvas backing store follows the remeasured width')
     const returnedWeekBody = findTag(returned.tree, 'div').find((node) => node.props.id === 'dtt-week-body')
     assert.equal(returnedWeekBody.children[0].props.hidden, false)
@@ -2116,7 +2138,7 @@ test('gauge: colors resolve from theme tokens through an injected reader', async
   assert.ok(colors.track && colors.text, 'track and text have fallbacks')
 })
 
-test('modal: the gauge sweep plays once per open and ignores refresh, view switch, resize and theme changes', async () => {
+test('modal: the gauge sweep plays per open and per return from details; refresh, resize and theme changes keep it', async () => {
   const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
   const store = createTodayTokensStore({
     fetchImpl: fakeFetch([
@@ -2136,16 +2158,24 @@ test('modal: the gauge sweep plays once per open and ignores refresh, view switc
     assert.ok(env.gaugeCalls.length >= 1, 'opening paints the gauge')
     assert.equal(env.gaugeCalls[0].progress, 0, 'the sweep starts empty (track only)')
     assert.ok(env.gaugeCalls.every((call) => call.progress < 1), 'no full ring before the animation advances')
-    assert.equal(env.rafCallbacks.size, 1, 'opening schedules exactly one gauge frame')
-    const firstRafId = [...env.rafCallbacks.keys()][0]
+    assert.equal(env.gaugeCenter.textContent, '0%', 'the center percentage starts at 0%')
+    assert.equal(env.rafCallbacks.size, 2, 'opening schedules the gauge sweep and the chart draw')
+    const firstRafIds = [...env.rafCallbacks.keys()]
+    assert.equal(new Set(firstRafIds).size, 2, 'the gauge and chart own separate rAF handles')
 
     // advance partway through the sweep
     env.runRaf(base + 200)
     const mid = env.gaugeCalls.at(-1).progress
     assert.ok(mid > 0 && mid < 1, `mid-sweep progress is partial (got ${mid})`)
-    assert.equal(env.rafCallbacks.size, 1, 'the gauge keeps one frame scheduled mid-sweep')
-    const nextRafId = [...env.rafCallbacks.keys()][0]
-    assert.notEqual(nextRafId, firstRafId, 'each frame schedules a fresh handle')
+    const initialRate = 3 / 4
+    assert.equal(
+      env.gaugeCenter.textContent,
+      `${Number((initialRate * 100 * mid).toFixed(1))}%`,
+      'mid-sweep percentage scales with the sweep progress',
+    )
+    assert.equal(env.rafCallbacks.size, 2, 'both animations keep one frame scheduled mid-sweep')
+    const nextRafIds = [...env.rafCallbacks.keys()]
+    assert.ok(nextRafIds.every((id) => !firstRafIds.includes(id)), 'each frame schedules a fresh handle')
 
     // a polling snapshot refresh mid-sweep repaints at the live progress
     // and must not restart the sweep or schedule a second frame loop
@@ -2158,12 +2188,18 @@ test('modal: the gauge sweep plays once per open and ignores refresh, view switc
       env.gaugeCalls.slice(callsBeforeRefresh).every((call) => call.progress === mid),
       'refresh repaints at the live progress instead of restarting at 0',
     )
-    assert.equal(env.rafCallbacks.size, 1, 'refresh does not schedule a second gauge sweep')
-    assert.equal([...env.rafCallbacks.keys()][0], nextRafId, 'the original gauge frame handle stays owned by the sweep')
+    assert.equal(
+      env.gaugeCenter.textContent,
+      `${Number((4 / 5 * 100 * mid).toFixed(1))}%`,
+      'a refresh mid-sweep scales the new rate by the live progress, never jumping to the final value',
+    )
+    assert.equal(env.rafCallbacks.size, 2, 'refresh does not schedule a second gauge sweep')
+    assert.deepEqual([...env.rafCallbacks.keys()], nextRafIds, 'the original frame handles stay owned by the animations')
 
     // finish the sweep: the final frame paints progress 1 and stops
-    env.runRaf(base + 1000)
+    env.runRaf(base + 1200)
     assert.equal(env.gaugeCalls.at(-1).progress, 1, 'the sweep ends at full progress')
+    assert.equal(env.gaugeCenter.textContent, '80%', 'the completed sweep shows the final percentage')
     assert.equal(env.rafCallbacks.size, 0, 'no frame remains after the sweep completes')
 
     // a later polling refresh (rate changed) still does not replay it
@@ -2173,9 +2209,10 @@ test('modal: the gauge sweep plays once per open and ignores refresh, view switc
     env.runEffects(laterRefresh)
     assert.ok(env.gaugeCalls.length > callsBeforeLaterRefresh)
     assert.ok(env.gaugeCalls.slice(callsBeforeLaterRefresh).every((call) => call.progress === 1))
+    assert.equal(env.gaugeCenter.textContent, '83.3%', 'a completed sweep keeps showing the full new rate')
     assert.equal(env.rafCallbacks.size, 0, 'a completed sweep is not restarted by polling')
 
-    // switching to the details view and back redraws the gauge at 1
+    // entering the details view keeps the visible gauge done (no replay)
     const detailsBtn = findTag(laterRefresh.tree, 'button')
       .find((node) => node.props['aria-controls'] === 'dtt-week-body')
     assert.ok(detailsBtn)
@@ -2185,7 +2222,10 @@ test('modal: the gauge sweep plays once per open and ignores refresh, view switc
     env.runEffects(detailsTree)
     assert.ok(env.gaugeCalls.length > callsBeforeDetails)
     assert.ok(env.gaugeCalls.slice(callsBeforeDetails).every((call) => call.progress === 1))
+    assert.equal(env.gaugeCenter.textContent, '83.3%', 'entering details leaves the percentage at the final value')
     assert.equal(env.rafCallbacks.size, 0, 'entering details does not replay the sweep')
+
+    // returning to the chart replays the gauge sweep from 0 alongside the chart draw
     const backBtn = findTag(detailsTree.tree, 'button')
       .find((node) => node.props['aria-controls'] === 'dtt-week-body')
     assert.ok(backBtn)
@@ -2194,8 +2234,13 @@ test('modal: the gauge sweep plays once per open and ignores refresh, view switc
     const backTree = env.render()
     env.runEffects(backTree)
     assert.ok(env.gaugeCalls.length > callsBeforeBack)
-    assert.ok(env.gaugeCalls.slice(callsBeforeBack).every((call) => call.progress === 1))
-    assert.equal(env.rafCallbacks.size, 0, 'returning to the chart does not replay the sweep')
+    assert.equal(env.gaugeCalls.at(-1).progress, 0, 'returning restarts the gauge sweep from empty')
+    assert.equal(env.gaugeCenter.textContent, '0%', 'returning resets the percentage to 0%')
+    assert.equal(env.rafCallbacks.size, 2, 'returning schedules the gauge sweep and the chart draw')
+    env.runRaf(performance.now() + 1200)
+    assert.equal(env.gaugeCalls.at(-1).progress, 1, 'the replayed gauge sweep reaches full progress')
+    assert.equal(env.gaugeCenter.textContent, '83.3%', 'the replayed sweep returns to the final percentage')
+    assert.equal(env.rafCallbacks.size, 0, 'both returned animations complete with no leftover frame')
 
     // resize and theme-change repaints keep the finished state
     const callsBeforeResize = env.gaugeCalls.length
@@ -2217,28 +2262,39 @@ test('modal: the gauge sweep plays once per open and ignores refresh, view switc
     openStore.toggle()
     const reopened = env.render()
     env.runEffects(reopened)
-    assert.equal(env.rafCallbacks.size, 1, 'reopening starts a fresh gauge sweep')
+    assert.equal(env.rafCallbacks.size, 2, 'reopening starts a fresh gauge sweep and chart draw')
     assert.equal(env.gaugeCalls.at(-1).progress, 0, 'the fresh sweep restarts from empty')
+    assert.equal(env.gaugeCenter.textContent, '0%', 'the reopened sweep shows 0%')
     env.runRaf(base2 + 200)
     assert.ok(env.gaugeCalls.at(-1).progress > 0 && env.gaugeCalls.at(-1).progress < 1)
+    assert.equal(
+      env.gaugeCenter.textContent,
+      `${Number((5 / 6 * 100 * env.gaugeCalls.at(-1).progress).toFixed(1))}%`,
+      'the reopened sweep percentage follows the live progress',
+    )
 
-    // closing mid-sweep cancels that gauge frame and leaves no scheduled callback
-    const activeId = [...env.rafCallbacks.keys()][0]
+    // closing mid-sweep cancels the in-flight gauge and chart frames
+    const activeIds = [...env.rafCallbacks.keys()]
+    assert.equal(activeIds.length, 2)
     openStore.close()
     const closedMid = env.render()
     env.runEffects(closedMid)
-    assert.equal(env.rafCallbacks.size, 0, 'closing cancels the in-flight gauge frame')
-    assert.ok(env.canceledRaf.includes(activeId), 'the gauge rAF handle is cancelled on close')
+    assert.equal(env.rafCallbacks.size, 0, 'closing cancels the in-flight gauge and chart frames')
+    for (const activeId of activeIds) {
+      assert.ok(env.canceledRaf.includes(activeId), 'every rAF handle is cancelled on close')
+    }
 
     // reopening after a cancelled sweep still animates from 0 to 1
     const base3 = performance.now()
     openStore.toggle()
     const reopenedAgain = env.render()
     env.runEffects(reopenedAgain)
-    assert.equal(env.rafCallbacks.size, 1, 'reopening after a cancelled sweep starts again')
+    assert.equal(env.rafCallbacks.size, 2, 'reopening after a cancelled sweep starts again')
     assert.equal(env.gaugeCalls.at(-1).progress, 0)
-    env.runRaf(base3 + 1000)
+    assert.equal(env.gaugeCenter.textContent, '0%')
+    env.runRaf(base3 + 1200)
     assert.equal(env.gaugeCalls.at(-1).progress, 1)
+    assert.equal(env.gaugeCenter.textContent, '83.3%')
     assert.equal(env.rafCallbacks.size, 0)
   } finally {
     env.restore()
@@ -2258,6 +2314,7 @@ test('modal: a loading open starts the gauge sweep only when ready data paints',
     assert.equal(findTag(loading.tree, 'canvas').length, 0, 'loading renders no gauge canvas')
     assert.equal(env.gaugeCalls.length, 0, 'the gauge is not drawn while loading')
     assert.equal(env.rafCallbacks.size, 0, 'no gauge animation is scheduled while loading')
+    assert.equal(env.gaugeCenter.textContent, '', 'no gauge center exists while loading (null rate is safe)')
 
     await store.refresh()
     const base = performance.now()
@@ -2266,9 +2323,14 @@ test('modal: a loading open starts the gauge sweep only when ready data paints',
     assert.ok(findTag(ready.tree, 'canvas').length >= 2, 'ready data mounts the gauge and chart canvases')
     assert.ok(env.gaugeCalls.length >= 1, 'ready data paints the gauge')
     assert.equal(env.gaugeCalls[0].progress, 0, 'the sweep starts from empty when the data arrives')
-    assert.equal(env.rafCallbacks.size, 1, 'data arrival schedules the gauge sweep')
-    env.runRaf(base + 1000)
+    assert.equal(env.gaugeCenter.textContent, '0%', 'the center percentage starts at 0% when data arrives')
+    assert.ok(env.chartCalls.length >= 1, 'ready data paints the chart')
+    assert.ok(env.chartCalls.every((call) => call.options.progress === 0), 'the chart draw starts empty too')
+    assert.equal(env.rafCallbacks.size, 2, 'data arrival schedules the gauge sweep and the chart draw')
+    env.runRaf(base + 1200)
     assert.equal(env.gaugeCalls.at(-1).progress, 1)
+    assert.equal(env.gaugeCenter.textContent, '75%')
+    assert.equal(env.chartCalls.at(-1).options.progress, 1)
     assert.equal(env.rafCallbacks.size, 0)
   } finally {
     env.restore()
@@ -2290,6 +2352,9 @@ test('modal: reduced motion and a missing rAF paint the final gauge without sche
     assert.equal(env.rafCallbacks.size, 0, 'reduced motion schedules no gauge frame')
     assert.ok(env.gaugeCalls.length >= 1)
     assert.ok(env.gaugeCalls.every((call) => call.progress === 1), 'reduced motion paints the final arcs directly')
+    assert.equal(env.gaugeCenter.textContent, '75%', 'reduced motion shows the final percentage directly')
+    assert.ok(env.chartCalls.length >= 1)
+    assert.ok(env.chartCalls.every((call) => call.options.progress === 1), 'reduced motion paints the final chart directly')
     openStore.close()
     const closed = env.render()
     env.runEffects(closed)
@@ -2303,6 +2368,399 @@ test('modal: reduced motion and a missing rAF paint the final gauge without sche
     assert.equal(env.rafCallbacks.size, 0, 'a missing rAF schedules no gauge frame')
     assert.ok(env.gaugeCalls.length >= 1)
     assert.ok(env.gaugeCalls.every((call) => call.progress === 1), 'a missing rAF paints the final arcs directly')
+    assert.equal(env.gaugeCenter.textContent, '75%', 'a missing rAF shows the final percentage directly')
+    assert.ok(env.chartCalls.length >= 1)
+    assert.ok(env.chartCalls.every((call) => call.options.progress === 1), 'a missing rAF paints the final chart directly')
+  } finally {
+    env.restore()
+  }
+})
+
+test('modal: the chart draw plays on open, follows live progress on refresh, and holds 1 on resize and theme changes', async () => {
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+  const store = createTodayTokensStore({
+    fetchImpl: fakeFetch([
+      { body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS } },
+      { body: { ok: true, date: '2026-12-15', tokens: 160, calls: 5, success: 4, failure: 1, days: WEEK_DAYS } },
+      { body: { ok: true, date: '2026-12-15', tokens: 200, calls: 6, success: 5, failure: 1, days: WEEK_DAYS } },
+    ]),
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore)
+  try {
+    const base = performance.now()
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    assert.ok(env.chartCalls.length >= 1, 'opening paints the chart')
+    assert.ok(env.chartCalls.every((call) => call.options.progress === 0), 'the chart draw starts empty on open')
+    assert.equal(env.rafCallbacks.size, 2, 'opening schedules the gauge sweep and the chart draw')
+    const firstIds = [...env.rafCallbacks.keys()]
+    assert.equal(new Set(firstIds).size, 2, 'the chart draw owns its own rAF handle')
+
+    // advance partway: both animations are mid-flight with distinct handles
+    env.runRaf(base + 350)
+    const chartMid = env.chartCalls.at(-1).options.progress
+    const gaugeMid = env.gaugeCalls.at(-1).progress
+    assert.ok(chartMid > 0 && chartMid < 1, `mid-draw progress is partial (got ${chartMid})`)
+    assert.ok(gaugeMid > 0 && gaugeMid < 1, 'the gauge sweep is also mid-flight')
+    assert.equal(env.rafCallbacks.size, 2, 'both animations keep one frame scheduled mid-draw')
+    const runningIds = [...env.rafCallbacks.keys()]
+    assert.ok(runningIds.every((id) => !firstIds.includes(id)), 'each frame schedules a fresh handle')
+
+    // a polling refresh mid-draw repaints at the live progress, no replay
+    const beforeRefresh = env.chartCalls.length
+    await store.refresh()
+    const refreshed = env.render()
+    env.runEffects(refreshed)
+    assert.ok(env.chartCalls.length > beforeRefresh, 'the refresh repaints the chart')
+    assert.ok(
+      env.chartCalls.slice(beforeRefresh).every((call) => call.options.progress === chartMid),
+      'refresh repaints at the live chart progress instead of restarting at 0',
+    )
+    assert.deepEqual([...env.rafCallbacks.keys()], runningIds, 'refresh keeps the animation handles')
+
+    // a hover repaint during the draw also rides the live progress, not 0
+    const chartNode = findTag(refreshed.tree, 'div').find((node) => node.props.className === 'dtt-chart')
+    assert.ok(chartNode)
+    globalThis.matchMedia = () => ({ matches: true })
+    const beforeHover = env.chartCalls.length
+    chartNode.props.onPointerMove({
+      offsetX: 200,
+      offsetY: 100,
+      currentTarget: { clientWidth: 560, clientHeight: 180 },
+    })
+    const hoverCalls = env.chartCalls.slice(beforeHover)
+    assert.ok(hoverCalls.length >= 1, 'the hover repaint draws the chart')
+    assert.ok(
+      hoverCalls.every((call) => call.options.progress === chartMid),
+      'the hover repaint keeps the live draw progress (never jumps to 0 or 1)',
+    )
+
+    // finish both animations: the final frame paints 1 and stops
+    env.runRaf(base + 1200)
+    assert.equal(env.chartCalls.at(-1).options.progress, 1, 'the chart draw ends at full progress')
+    assert.equal(env.gaugeCalls.at(-1).progress, 1, 'the gauge sweep also ends at 1')
+    assert.equal(env.rafCallbacks.size, 0, 'no frame remains after both animations complete')
+
+    // a later polling refresh keeps the finished chart at 1, no new frames
+    const beforeLater = env.chartCalls.length
+    await store.refresh()
+    const later = env.render()
+    env.runEffects(later)
+    assert.ok(env.chartCalls.length > beforeLater)
+    assert.ok(env.chartCalls.slice(beforeLater).every((call) => call.options.progress === 1))
+    assert.equal(env.rafCallbacks.size, 0, 'a completed chart draw is not restarted by polling')
+
+    // resize and theme-change repaints keep progress 1 and schedule nothing
+    const beforeResize = env.chartCalls.length
+    env.resizeCallbacks[0]()
+    assert.ok(env.chartCalls.length > beforeResize)
+    assert.equal(env.chartCalls.at(-1).options.progress, 1)
+    assert.equal(env.rafCallbacks.size, 0, 'resize does not replay the chart draw')
+    const beforeTheme = env.chartCalls.length
+    env.mutationCallbacks[0]()
+    assert.ok(env.chartCalls.length > beforeTheme)
+    assert.equal(env.chartCalls.at(-1).options.progress, 1)
+    assert.equal(env.rafCallbacks.size, 0, 'theme change does not replay the chart draw')
+  } finally {
+    env.restore()
+  }
+})
+
+test('modal: returning from details replays the chart draw from zero; closing cancels and reopening replays it', async () => {
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore)
+  try {
+    const base = performance.now()
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    assert.equal(env.rafCallbacks.size, 2)
+
+    // advance to 300ms: both the 1000ms gauge sweep and the 900ms chart
+    // draw are mid-flight, each owning its own frame
+    env.runRaf(base + 300)
+    const gaugeBeforeDetails = env.gaugeCalls.at(-1).progress
+    const chartMid = env.chartCalls.at(-1).options.progress
+    assert.ok(gaugeBeforeDetails > 0 && gaugeBeforeDetails < 1, 'the gauge sweep is mid-flight')
+    assert.ok(chartMid > 0 && chartMid < 1, 'the chart draw is mid-flight')
+    assert.equal(env.rafCallbacks.size, 2, 'both animations have a frame scheduled')
+    const activeBeforeDetails = [...env.rafCallbacks.keys()]
+
+    const detailsBtn = findTag(opened.tree, 'button')
+      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    assert.ok(detailsBtn)
+    const gaugeCallsBeforeDetails = env.gaugeCalls.length
+    const chartCallsBeforeDetails = env.chartCalls.length
+    detailsBtn.props.onClick()
+    assert.equal(env.rafCallbacks.size, 1, 'entering details cancels only the in-flight chart draw frame')
+    assert.equal(activeBeforeDetails.filter((id) => env.canceledRaf.includes(id)).length, 1, 'exactly the chart rAF handle is cancelled')
+    const remainingGaugeId = [...env.rafCallbacks.keys()][0]
+    assert.ok(activeBeforeDetails.includes(remainingGaugeId))
+    const details = env.render()
+    env.runEffects(details)
+    assert.equal(env.chartCalls.length, chartCallsBeforeDetails, 'the hidden details view draws no chart')
+    assert.ok(env.gaugeCalls.length >= gaugeCallsBeforeDetails)
+    assert.ok(
+      env.gaugeCalls.slice(gaugeCallsBeforeDetails).every((call) => call.progress === gaugeBeforeDetails),
+      'entering details leaves the gauge at its live progress (no reset, no replay)',
+    )
+    assert.equal(env.gaugeCalls.at(-1).progress, gaugeBeforeDetails)
+    assert.equal(
+      env.gaugeCenter.textContent,
+      `${Number((3 / 4 * 100 * gaugeBeforeDetails).toFixed(1))}%`,
+      'the visible gauge percentage keeps its live value in the details view',
+    )
+    assert.equal(env.rafCallbacks.size, 1, 'the gauge frame keeps running while the chart is hidden')
+    assert.equal([...env.rafCallbacks.keys()][0], remainingGaugeId, 'the gauge rAF handle is untouched')
+
+    // returning to the chart replays the draw from zero alongside the gauge sweep
+    const backBtn = findTag(details.tree, 'button')
+      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    assert.ok(backBtn)
+    const backBase = performance.now()
+    const gaugeCallsBeforeBack = env.gaugeCalls.length
+    backBtn.props.onClick()
+    const returned = env.render()
+    env.runEffects(returned)
+    assert.equal(env.chartCalls.at(-1).options.progress, 0, 'returning restarts the chart draw from zero')
+    assert.equal(env.rafCallbacks.size, 2, 'returning schedules the chart draw and the gauge sweep')
+    assert.equal(env.gaugeCalls.at(-1).progress, 0, 'returning restarts the gauge sweep from zero')
+    assert.equal(env.gaugeCenter.textContent, '0%', 'returning resets the gauge percentage to 0%')
+    assert.ok(env.canceledRaf.includes(remainingGaugeId), 'returning cancels the old in-flight gauge frame before restarting')
+    assert.ok(
+      env.gaugeCalls.slice(gaugeCallsBeforeBack).every((call) => call.progress < 1),
+      'returning replays the gauge from the start',
+    )
+    env.runRaf(backBase + 450)
+    const returnedMid = env.chartCalls.at(-1).options.progress
+    assert.ok(returnedMid > 0.5 && returnedMid < 1, 'the returned draw advances partway')
+    assert.ok(env.gaugeCalls.at(-1).progress > 0 && env.gaugeCalls.at(-1).progress < 1, 'the replayed gauge advances partway')
+    assert.equal(env.rafCallbacks.size, 2, 'both replayed animations keep a frame scheduled')
+    env.runRaf(backBase + 1200)
+    assert.equal(env.chartCalls.at(-1).options.progress, 1, 'the returned draw ends at full progress')
+    assert.equal(env.gaugeCalls.at(-1).progress, 1, 'the replayed gauge ends at full progress')
+    assert.equal(env.gaugeCenter.textContent, '75%', 'the returned gauge ends at the final percentage')
+    assert.equal(env.rafCallbacks.size, 0)
+
+    // closing and reopening starts a fresh draw alongside the gauge
+    openStore.close()
+    const closed = env.render()
+    env.runEffects(closed)
+    const reopenBase = performance.now()
+    openStore.toggle()
+    const reopened = env.render()
+    env.runEffects(reopened)
+    assert.equal(env.chartCalls.at(-1).options.progress, 0, 'reopening restarts the chart draw from zero')
+    assert.equal(env.rafCallbacks.size, 2, 'reopening schedules both the gauge sweep and the chart draw')
+
+    // closing mid-draw cancels both frames and leaves nothing scheduled
+    env.runRaf(reopenBase + 300)
+    assert.equal(env.rafCallbacks.size, 2)
+    assert.ok(env.chartCalls.at(-1).options.progress > 0 && env.chartCalls.at(-1).options.progress < 1)
+    const activeIds = [...env.rafCallbacks.keys()]
+    openStore.close()
+    const closedMid = env.render()
+    env.runEffects(closedMid)
+    assert.equal(env.rafCallbacks.size, 0, 'closing cancels the in-flight chart draw and gauge frames')
+    for (const id of activeIds) {
+      assert.ok(env.canceledRaf.includes(id), 'the in-flight handles are cancelled on close')
+    }
+
+    // reopening after a cancelled draw starts again at 0 and reaches 1
+    openStore.toggle()
+    const reopenedAgain = env.render()
+    env.runEffects(reopenedAgain)
+    assert.equal(env.chartCalls.at(-1).options.progress, 0, 'reopening after a cancelled draw starts from zero')
+    assert.equal(env.rafCallbacks.size, 2)
+    env.runRaf(performance.now() + 1200)
+    assert.equal(env.chartCalls.at(-1).options.progress, 1)
+    assert.equal(env.rafCallbacks.size, 0)
+  } finally {
+    env.restore()
+  }
+})
+
+test('modal: the all-zero week schedules no chart draw animation', async () => {
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 0, calls: 0, success: 0, failure: 0, days: WEEK_ZERO_DAYS },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore)
+  try {
+    const base = performance.now()
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    assert.equal(findTag(opened.tree, 'canvas').length, 1, 'the zero week renders only the gauge canvas')
+    assert.equal(env.gaugeCenter.textContent, '—', 'a null success rate keeps the dash instead of a percentage')
+    assert.equal(env.chartCalls.length, 0, 'the zero week has no chart canvas to draw')
+    assert.equal(env.rafCallbacks.size, 1, 'only the gauge sweep is scheduled; no meaningless chart frame')
+    env.runRaf(base + 1200)
+    assert.equal(env.gaugeCenter.textContent, '—', 'the dash survives the completed sweep')
+    assert.equal(env.rafCallbacks.size, 0)
+    assert.equal(env.chartCalls.length, 0)
+  } finally {
+    env.restore()
+  }
+})
+
+test('modal: reduced motion returning from details paints the final chart with no frame', async () => {
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore)
+  try {
+    globalThis.matchMedia = () => ({ matches: true })
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    assert.equal(env.rafCallbacks.size, 0, 'reduced motion schedules no chart frame on open')
+    assert.ok(env.gaugeCalls.every((call) => call.progress === 1), 'reduced motion paints the final gauge directly')
+    assert.equal(env.gaugeCenter.textContent, '75%', 'reduced motion opens on the final percentage')
+    assert.ok(env.chartCalls.length >= 1)
+    assert.ok(env.chartCalls.every((call) => call.options.progress === 1))
+    const detailsBtn = findTag(opened.tree, 'button')
+      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    detailsBtn.props.onClick()
+    const details = env.render()
+    env.runEffects(details)
+    const backBtn = findTag(details.tree, 'button')
+      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    const beforeBack = env.chartCalls.length
+    const gaugeBeforeBack = env.gaugeCalls.length
+    backBtn.props.onClick()
+    const returned = env.render()
+    env.runEffects(returned)
+    assert.ok(env.chartCalls.length > beforeBack, 'returning repaints the chart')
+    assert.ok(env.chartCalls.slice(beforeBack).every((call) => call.options.progress === 1), 'returning paints the final chart directly')
+    assert.ok(env.gaugeCalls.length > gaugeBeforeBack, 'returning repaints the gauge')
+    assert.ok(env.gaugeCalls.slice(gaugeBeforeBack).every((call) => call.progress === 1), 'returning paints the final gauge directly')
+    assert.equal(env.gaugeCenter.textContent, '75%', 'returning under reduced motion keeps the final percentage')
+    assert.equal(env.rafCallbacks.size, 0, 'returning under reduced motion schedules no frame')
+  } finally {
+    env.restore()
+  }
+})
+
+test('modal: the gauge center percentage grows from 0% to 99.8% and stays in sync across refresh and return', async () => {
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+  const body = (success, failure) => ({
+    body: { ok: true, date: '2026-12-15', tokens: 100, calls: success + failure, success, failure, days: WEEK_DAYS },
+  })
+  const store = createTodayTokensStore({
+    fetchImpl: fakeFetch([
+      body(999, 2), // 999 / 1001 ≈ 99.8%
+      body(999, 2), // mid-draw polling refresh keeps the same rate
+      body(3, 0), // 100%
+      body(0, 3), // 0%
+    ]),
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore)
+  try {
+    const rate = 999 / 1001
+    const expected = (progress) => `${Number((rate * 100 * progress).toFixed(1))}%`
+    const base = performance.now()
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    assert.equal(env.gaugeCenter.textContent, '0%', 'the open starts the center at 0%')
+    assert.equal(env.rafCallbacks.size, 2, 'the gauge and chart frames are independent')
+
+    // mid-sweep: the text equals the rate scaled by the live gauge progress
+    env.runRaf(base + 325)
+    const mid = env.gaugeCalls.at(-1).progress
+    assert.ok(mid > 0 && mid < 1, 'the gauge is mid-sweep')
+    assert.equal(env.gaugeCenter.textContent, expected(mid), 'mid-sweep percentage follows the eased progress')
+    assert.notEqual(env.gaugeCenter.textContent, '99.8%')
+
+    // a polling refresh mid-sweep repaints the live percentage, not the final one
+    const beforeRefresh = env.gaugeCalls.length
+    await store.refresh()
+    const refreshed = env.render()
+    env.runEffects(refreshed)
+    assert.ok(env.gaugeCalls.length > beforeRefresh)
+    assert.ok(env.gaugeCalls.slice(beforeRefresh).every((call) => call.progress === mid))
+    assert.equal(env.gaugeCenter.textContent, expected(mid), 'refresh keeps the live percentage')
+    assert.equal(env.rafCallbacks.size, 2, 'refresh does not schedule another gauge or chart frame')
+
+    // completion: exactly the existing rateText value
+    env.runRaf(base + 1200)
+    assert.equal(env.gaugeCalls.at(-1).progress, 1)
+    assert.equal(env.gaugeCenter.textContent, '99.8%', 'the completed gauge shows 99.8%')
+    assert.equal(env.chartCalls.at(-1).options.progress, 1)
+    assert.equal(env.rafCallbacks.size, 0)
+
+    // entering details keeps the visible gauge at its final percentage
+    const detailsBtn = findTag(refreshed.tree, 'button')
+      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    detailsBtn.props.onClick()
+    const details = env.render()
+    env.runEffects(details)
+    assert.equal(env.gaugeCenter.textContent, '99.8%', 'entering details does not reset the visible gauge')
+
+    // returning replays the gauge and its percentage from 0%
+    const backBtn = findTag(details.tree, 'button')
+      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    const backBase = performance.now()
+    backBtn.props.onClick()
+    const returned = env.render()
+    env.runEffects(returned)
+    assert.equal(env.gaugeCenter.textContent, '0%', 'returning restarts the percentage at 0%')
+    assert.equal(env.rafCallbacks.size, 2, 'returning schedules both gauge and chart frames')
+    env.runRaf(backBase + 325)
+    const returnedMid = env.gaugeCalls.at(-1).progress
+    assert.ok(returnedMid > 0 && returnedMid < 1)
+    assert.equal(env.gaugeCenter.textContent, expected(returnedMid), 'the returned percentage grows with progress')
+    env.runRaf(backBase + 1200)
+    assert.equal(env.gaugeCenter.textContent, '99.8%', 'the returned gauge ends at 99.8%')
+    assert.equal(env.rafCallbacks.size, 0)
+
+    // close, fetch a 100% day, reopen: the sweep still starts at 0% and ends at 100%
+    openStore.close()
+    const closed = env.render()
+    env.runEffects(closed)
+    await store.refresh()
+    const reopenBase = performance.now()
+    openStore.toggle()
+    const reopened = env.render()
+    env.runEffects(reopened)
+    assert.equal(env.gaugeCenter.textContent, '0%', 'a 100% gauge still starts at 0%')
+    const reopenedCenter = findTag(reopened.tree, 'div')
+      .find((node) => node.props.className === 'dtt-gauge-center')
+    assert.equal(reopenedCenter.children[0], '100%', 'the static JSX rateText already matches 100%')
+    env.runRaf(reopenBase + 1200)
+    assert.equal(env.gaugeCenter.textContent, '100%', 'rate 1 ends at 100% exactly like rateText')
+
+    // close, fetch a 0% day, reopen: 0% throughout, matching rateText
+    openStore.close()
+    const closedAgain = env.render()
+    env.runEffects(closedAgain)
+    await store.refresh()
+    const zeroBase = performance.now()
+    openStore.toggle()
+    const reopenedZero = env.render()
+    env.runEffects(reopenedZero)
+    assert.equal(env.gaugeCenter.textContent, '0%')
+    const zeroCenter = findTag(reopenedZero.tree, 'div')
+      .find((node) => node.props.className === 'dtt-gauge-center')
+    assert.equal(zeroCenter.children[0], '0%', 'the static JSX rateText matches 0%')
+    env.runRaf(zeroBase + 325)
+    assert.equal(env.gaugeCenter.textContent, '0%', 'a zero rate stays at 0% mid-sweep')
+    env.runRaf(zeroBase + 1200)
+    assert.equal(env.gaugeCenter.textContent, '0%', 'a zero rate ends at 0%')
+    assert.equal(env.rafCallbacks.size, 0)
   } finally {
     env.restore()
   }
@@ -2578,6 +3036,147 @@ test('chart: drawChart emphasizes the hovered bar color and enlarges its dot', a
   assert.ok(calls2.fillRect.every((call) => call[4] === 1 && call[5] === '#3b82f6'))
   assert.equal(calls2.arcs.length, 7)
   assert.ok(new Set(calls2.arcs.map((arc) => arc[2])).size === 1)
+})
+
+test('chart: easeChartDraw is a clamped cubic ease-out over 900ms', async () => {
+  const { easeChartDraw, CHART_DRAW_MS } = harness.mods.get('client.chart.js').exports
+  assert.equal(CHART_DRAW_MS, 900)
+  assert.equal(easeChartDraw(0), 0)
+  assert.equal(easeChartDraw(1), 1)
+  assert.ok(Math.abs(easeChartDraw(0.5) - 0.875) < 1e-12)
+  assert.ok(Math.abs(easeChartDraw(0.25) - 0.578125) < 1e-12)
+  let previous = -1
+  for (const p of [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1]) {
+    const value = easeChartDraw(p)
+    assert.ok(value >= previous, `easeChartDraw must be monotonic at ${p}`)
+    assert.ok(value >= 0 && value <= 1, `easeChartDraw stays in [0,1] at ${p}`)
+    previous = value
+  }
+  for (const bad of [NaN, Infinity, -Infinity, '0.5', null, undefined]) {
+    assert.equal(easeChartDraw(bad), 0, `non-finite ease input ${String(bad)} reads as 0`)
+  }
+  assert.equal(easeChartDraw(-1), 0)
+  assert.equal(easeChartDraw(2), 1)
+})
+
+test('chart: drawChart progress grows bars, sweeps the line and reveals dots', async () => {
+  const { layoutChart, drawChart } = harness.mods.get('client.chart.js').exports
+  const days = [
+    { tokens: 1000, calls: 1 },
+    { tokens: 2000, calls: 2 },
+    { tokens: 3000, calls: 3 },
+    { tokens: 4000, calls: 4 },
+  ]
+  const geometry = layoutChart(320, 180, days)
+  const colors = { bar: '#3b82f6', line: '#333', grid: '#eee', text: '#888', hover: 'rgba(1,1,1,0.1)' }
+  const labels = {
+    left: (value) => `L${value}`,
+    right: (value) => `R${value}`,
+    days: ['a', 'b', 'c', 'd'],
+  }
+  const bottom = geometry.plot.y + geometry.plot.h
+
+  // progress 0: grid lines and labels stay complete; no bars, line or dots
+  const zero = recordingCtx()
+  drawChart(zero.ctx, geometry, days, { progress: 0, colors, labels })
+  assert.equal(zero.calls.fillRect.length, 0, 'no bars at progress 0')
+  assert.equal(zero.calls.strokes, 4, 'only the four grid lines stroke at progress 0')
+  assert.equal(zero.calls.arcs.length, 0, 'no dots before the sweep reaches them')
+  assert.equal(zero.calls.moveTo.length, 4)
+  assert.equal(zero.calls.lineTo.length, 4)
+  assert.equal(zero.calls.fillText.length, 4 + 4 + 4, 'axis ticks and x labels stay static')
+
+  // progress 0.5: revealX is the middle of the plot, cutting segment 1→2
+  const half = recordingCtx()
+  drawChart(half.ctx, geometry, days, { progress: 0.5, colors, labels })
+  const revealX = geometry.plot.x + geometry.plot.w * 0.5
+  assert.equal(revealX, 160)
+  assert.equal(half.calls.fillRect.length, 4)
+  for (let index = 0; index < 4; index += 1) {
+    const bar = geometry.bars[index]
+    const rect = half.calls.fillRect[index]
+    assert.equal(rect[0], bar.x)
+    assert.equal(rect[2], bar.w)
+    assert.ok(Math.abs(rect[3] - bar.h * 0.5) < 1e-12, 'bar height scales with progress')
+    assert.ok(Math.abs(rect[1] - (bottom - bar.h * 0.5)) < 1e-12, 'bar grows from the baseline')
+    assert.ok(Math.abs(rect[1] + rect[3] - bottom) < 1e-12)
+  }
+  assert.equal(half.calls.strokes, 5, '4 grid lines + the swept polyline')
+  assert.equal(half.calls.arcs.length, 2, 'only dots with x <= revealX')
+  assert.deepEqual(half.calls.arcs.map((arc) => arc[0]), [geometry.line[0].x, geometry.line[1].x])
+  // the polyline starts at point 0, runs to point 1, then interpolates to revealX
+  assert.deepEqual(half.calls.moveTo[4], [geometry.line[0].x, geometry.line[0].y])
+  const polyLines = half.calls.lineTo.slice(4)
+  assert.equal(polyLines.length, 2)
+  assert.deepEqual(polyLines[0], [geometry.line[1].x, geometry.line[1].y])
+  const p1 = geometry.line[1]
+  const p2 = geometry.line[2]
+  const ratio = (revealX - p1.x) / (p2.x - p1.x)
+  assert.ok(Math.abs(polyLines[1][0] - revealX) < 1e-12)
+  assert.ok(Math.abs(polyLines[1][1] - (p1.y + (p2.y - p1.y) * ratio)) < 1e-12)
+  // no NaN coordinates anywhere
+  for (const call of half.calls.fillRect) {
+    for (const value of call.slice(0, 4)) assert.ok(Number.isFinite(value))
+  }
+  for (const call of half.calls.arcs) {
+    for (const value of call.slice(0, 3)) assert.ok(Number.isFinite(value))
+  }
+  for (const call of half.calls.lineTo) {
+    for (const value of call) assert.ok(Number.isFinite(value))
+  }
+
+  // hover weights keep working mid-draw: emphasized bar + enlarged revealed dot
+  const hovered = recordingCtx()
+  drawChart(hovered.ctx, geometry, days, { progress: 0.5, hoverWeights: [1, 0, 0, 0], colors })
+  assert.equal(hovered.calls.fillRect[0][5], 'rgb(65, 143, 255)')
+  assert.equal(hovered.calls.arcs[0][2], 4)
+  assert.equal(hovered.calls.arcs[1][2], 2.5)
+})
+
+test('chart: drawChart progress clamps and matches the static draw at progress 1', async () => {
+  const { layoutChart, drawChart, hoverWeightTargets } = harness.mods.get('client.chart.js').exports
+  const days = new Array(7).fill(null).map((_, index) => ({
+    tokens: (index + 1) * 1000,
+    calls: index + 1,
+  }))
+  const geometry = layoutChart(320, 180, days)
+  const options = {
+    hoverWeights: hoverWeightTargets(days.length, 2),
+    hoverBand: { visible: true, position: 1.5 },
+    colors: { bar: '#0af', line: '#333', grid: '#eee', text: '#888', hover: 'rgba(1,1,1,0.1)' },
+    labels: {
+      left: (value) => `L${Math.round(value)}`,
+      right: (value) => `R${Math.round(value)}`,
+      days: days.map((_, index) => `d${index}`),
+    },
+  }
+  const staticRun = recordingCtx()
+  drawChart(staticRun.ctx, geometry, days, options)
+  const explicitOne = recordingCtx()
+  drawChart(explicitOne.ctx, geometry, days, { ...options, progress: 1 })
+  assert.deepEqual(explicitOne.calls, staticRun.calls, 'progress 1 draws exactly the static chart')
+  const over = recordingCtx()
+  drawChart(over.ctx, geometry, days, { ...options, progress: 5 })
+  assert.deepEqual(over.calls, staticRun.calls, 'progress > 1 clamps to 1')
+  for (const bad of [undefined, null, NaN, Infinity, -Infinity, '0.5', true]) {
+    const run = recordingCtx()
+    drawChart(run.ctx, geometry, days, { ...options, progress: bad })
+    assert.deepEqual(run.calls, staticRun.calls, `invalid progress ${String(bad)} falls back to 1`)
+  }
+  const under = recordingCtx()
+  drawChart(under.ctx, geometry, days, { ...options, progress: -1 })
+  assert.equal(under.calls.fillRect.length, 1, 'progress < 0 clamps to 0: only the hover band remains')
+  assert.equal(under.calls.fillRect[0][5], options.colors.hover, 'the hover band is static even at progress 0')
+  assert.equal(under.calls.arcs.length, 0)
+  assert.equal(under.calls.strokes, 4, 'grid lines remain at progress 0')
+  assert.equal(under.calls.fillText.length, 8 + days.length, 'labels remain at progress 0')
+  assert.deepEqual(under.calls.fillText, staticRun.calls.fillText, 'tick labels are identical at progress 0')
+  // empty geometry never throws, even mid-draw or with invalid progress
+  const empty = layoutChart(320, 180, [])
+  for (const progress of [0, 0.5, 1, NaN]) {
+    const run = recordingCtx()
+    assert.doesNotThrow(() => drawChart(run.ctx, empty, [], { progress, colors: {} }))
+  }
 })
 
 test('chart: hover weight helpers target slots and interpolate continuously', async () => {

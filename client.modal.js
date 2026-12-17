@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
     const GAUGE_SIZE = 120
 
     /** Duration of the gauge's open sweep in milliseconds. */
-    const GAUGE_SWEEP_MS = 650
+    const GAUGE_SWEEP_MS = 1000
 
     /**
      * Rendered chart height in CSS pixels (matches the CSS rule). 223px +
@@ -620,6 +620,17 @@ window.__ModuleLoader__.load({
         start: 0,
         raf: null,
       }
+      // The chart's draw-in: progress eases from 0 to 1 once per open or
+      // return from the details view over CHART_DRAW_MS, with its own rAF
+      // handle independent from the gauge sweep and the hover loop. Closing
+      // the dialog (or hiding the chart in the details view) cancels and
+      // resets it for the next play.
+      const chartDrawAnim = {
+        progress: 1,
+        played: false,
+        start: 0,
+        raf: null,
+      }
       const detailsListeners = new Set()
       let detailsExpanded = false
       const detailsEmit = () => {
@@ -655,6 +666,7 @@ window.__ModuleLoader__.load({
         const expanded = R.useSyncExternalStore(detailsStore.subscribe, detailsStore.getSnapshot)
         const dialogRef = R.useRef(null)
         const gaugeCanvasRef = R.useRef(null)
+        const gaugeCenterRef = R.useRef(null)
         const chartCanvasRef = R.useRef(null)
         const chartWidthRef = R.useRef(null)
         const chartHeightRef = R.useRef(null)
@@ -699,6 +711,14 @@ window.__ModuleLoader__.load({
         const weekAllZero = days.every((day) => !day || (day.tokens === 0 && day.calls === 0))
 
         const drawGauge = () => {
+          // The center percentage tracks the sweep progress imperatively so
+          // no frame re-renders the React tree; null/loading skips safely.
+          const center = gaugeCenterRef.current
+          if (center) {
+            center.textContent = rate === null
+              ? '—'
+              : `${Number((rate * 100 * gaugeAnim.progress).toFixed(1))}%`
+          }
           const canvas = gaugeCanvasRef.current
           if (!canvas || !canvas.getContext) return
           const doc = typeof document !== 'undefined' ? document : null
@@ -773,6 +793,7 @@ window.__ModuleLoader__.load({
               position: hoverAnim.band.position === null ? 0 : hoverAnim.band.position,
             },
             colors,
+            progress: chartDrawAnim.progress,
           })
         }
 
@@ -832,6 +853,54 @@ window.__ModuleLoader__.load({
           gaugeAnim.start = nowMs()
           paintGauge()
           gaugeAnim.raf = requestAnimationFrame(stepGaugeAnim)
+        }
+
+        // --- the chart draw-in (canvas only, its own rAF handle) ---
+        const paintChart = () => {
+          if (drawChartRef.current) drawChartRef.current()
+        }
+        const stopChartDrawAnim = () => {
+          if (chartDrawAnim.raf !== null && typeof cancelAnimationFrame === 'function') {
+            try {
+              cancelAnimationFrame(chartDrawAnim.raf)
+            } catch { /* the handle is already gone */ }
+          }
+          chartDrawAnim.raf = null
+        }
+        const resetChartDrawAnim = () => {
+          stopChartDrawAnim()
+          chartDrawAnim.progress = 0
+          chartDrawAnim.played = false
+        }
+        const stepChartDrawAnim = (timestamp) => {
+          chartDrawAnim.raf = null
+          const now = typeof timestamp === 'number' && Number.isFinite(timestamp) ? timestamp : nowMs()
+          const elapsed = Math.max(0, now - chartDrawAnim.start)
+          const t = Math.min(1, elapsed / chart.CHART_DRAW_MS)
+          chartDrawAnim.progress = t >= 1 ? 1 : chart.easeChartDraw(t)
+          paintChart()
+          if (t < 1 && typeof requestAnimationFrame === 'function') {
+            chartDrawAnim.raf = requestAnimationFrame(stepChartDrawAnim)
+          }
+        }
+        const startChartDrawAnim = () => {
+          if (chartDrawAnim.played) return
+          chartDrawAnim.played = true
+          chartDrawAnim.progress = 0
+          // the all-zero week renders the empty state with no chart canvas:
+          // there is nothing to draw, so skip the frame loop entirely
+          if (weekAllZero || !chartCanvasRef.current) {
+            chartDrawAnim.progress = 1
+            return
+          }
+          if (reducedMotionPref() || typeof requestAnimationFrame !== 'function') {
+            chartDrawAnim.progress = 1
+            paintChart()
+            return
+          }
+          chartDrawAnim.start = nowMs()
+          paintChart()
+          chartDrawAnim.raf = requestAnimationFrame(stepChartDrawAnim)
         }
 
         // --- the hover highlight animation (canvas only, no React state) ---
@@ -1011,6 +1080,20 @@ window.__ModuleLoader__.load({
           }
         }, [open, loaded])
 
+        // Start the chart draw-in when the chart view is actually visible
+        // with loaded data: opening (including loading → loaded) and every
+        // return from the details view replay it from 0. Polling refreshes,
+        // resize and theme repaints leave these deps untouched, so they keep
+        // the live progress and never replay; hiding the chart or closing
+        // cancels the frame and resets the state.
+        R.useEffect(() => {
+          if (!open || !loaded || expanded) return undefined
+          startChartDrawAnim()
+          return () => {
+            resetChartDrawAnim()
+          }
+        }, [open, loaded, expanded])
+
         // Dialog lifecycle: focus, Esc/Tab, redraw observers — mounted once
         // per open/close cycle, never on polling re-renders. The wire-up
         // paints once on open; the effect below redraws on data/hover.
@@ -1040,6 +1123,7 @@ window.__ModuleLoader__.load({
             // closing clears the transient states for the next open
             clearChartHover()
             resetGaugeAnim()
+            resetChartDrawAnim()
             detailsStore.reset()
             chartWidthRef.current = null
             chartHeightRef.current = null
@@ -1146,7 +1230,7 @@ window.__ModuleLoader__.load({
           }),
           // the percentage is real DOM text so screen readers get it; the
           //「成功率」label right below completes the reading
-          h('div', { className: 'dtt-gauge-center' }, rateText),
+          h('div', { className: 'dtt-gauge-center', ref: gaugeCenterRef }, rateText),
           h('div', { className: 'dtt-gauge-label' }, t('successRate')),
         )
 
@@ -1207,14 +1291,19 @@ window.__ModuleLoader__.load({
             const enteringDetails = !detailsStore.getSnapshot()
             if (enteringDetails) {
               // the chart view is about to be hidden: stop the highlight
-              // animation and drop hover/tooltip state so nothing lingers
+              // animation and the chart draw-in immediately (before the
+              // effect cleanup) and drop hover/tooltip state so nothing lingers
               clearChartHover()
+              stopChartDrawAnim()
             } else {
               // returning to the chart: remeasure the now-visible canvas
               // on the next redraw instead of reusing a hidden-period size
               chartWidthRef.current = null
               chartHeightRef.current = null
               pointerState.minTop = null
+              // replay the gauge sweep from 0 alongside the chart draw-in
+              resetGaugeAnim()
+              startGaugeAnim()
             }
             detailsStore.toggle()
           },

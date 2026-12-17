@@ -41,6 +41,9 @@ window.__ModuleLoader__.load({
     /** How long the shadow band slides between slots, in milliseconds. */
     const HOVER_BAND_MS = 200
 
+    /** How long the open/return chart draw-in runs, in milliseconds. */
+    const CHART_DRAW_MS = 900
+
     /** One frame interval: the first drawn frame's elapsed clock cap. */
     const HOVER_FIRST_FRAME_MS = 16
 
@@ -275,6 +278,18 @@ window.__ModuleLoader__.load({
       return 1 - Math.pow(2, -10 * p)
     }
 
+    /**
+     * The chart draw-in easing: cubic ease-out, matching the ECharts
+     * default feel (fast start, gentle settle). Non-finite progress reads
+     * as 0; the `0` and `1` endpoints are exact.
+     * @param progress - the raw animation progress, clamped into `[0, 1]`.
+     * @returns the eased progress.
+     */
+    function easeChartDraw(progress) {
+      const p = typeof progress === 'number' && Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0
+      return 1 - Math.pow(1 - p, 3)
+    }
+
     /** A few named colors, enough for color-mix side arguments. */
     const NAMED_COLORS = {
       white: [255, 255, 255, 1],
@@ -444,13 +459,22 @@ window.__ModuleLoader__.load({
      * @param options - `labels` (`{ left, right }` tick formatters plus a
      *   `days` array of x label strings), `hoverIndex` (legacy snap),
      *   `hoverWeights` (per-slot `[0, 1]`, wins over `hoverIndex`),
-     *   `hoverBand` (`{ visible, position }`, one shadow band), `colors`.
+     *   `hoverBand` (`{ visible, position }`, one shadow band), `colors`,
+     *   `progress` (the draw-in fraction, clamped into `[0, 1]`; missing or
+     *   non-finite reads as 1 so a static chart always paints in full).
+     *   With `progress` mid-flight the bars grow from the baseline, the
+     *   polyline sweeps left-to-right (its last segment interpolated to the
+     *   reveal x) and dots appear once the sweep passes them; the grid,
+     *   labels and hover band are always static.
      */
     function drawChart(ctx, geometry, days, options = {}) {
       if (!ctx || geometry === null || typeof geometry !== 'object') return
       const opts = options !== null && typeof options === 'object' ? options : {}
       const colors = opts.colors !== null && typeof opts.colors === 'object' ? opts.colors : {}
       const labels = opts.labels !== null && typeof opts.labels === 'object' ? opts.labels : {}
+      const progress = typeof opts.progress === 'number' && Number.isFinite(opts.progress)
+        ? Math.min(1, Math.max(0, opts.progress))
+        : 1
       const hoverIndex = typeof opts.hoverIndex === 'number' && Number.isInteger(opts.hoverIndex)
         && opts.hoverIndex >= 0 && opts.hoverIndex < geometry.slots.length
         ? opts.hoverIndex
@@ -485,31 +509,64 @@ window.__ModuleLoader__.load({
 
       // the token bars, ECharts-style: only the hovered bar's fill lifts
       // (through emphasizeColor), every other bar and every alpha keeps
-      // its exact idle rendering
-      for (const bar of geometry.bars) {
-        if (!(bar.w > 0)) continue
-        const weight = weightAt(bar.index)
-        ctx.globalAlpha = 1
-        ctx.fillStyle = weight > 0 ? emphasizeColor(barColor, weight) : barColor
-        ctx.fillRect(bar.x, bar.y, bar.w, bar.h)
+      // its exact idle rendering. Mid-draw every bar grows from the
+      // baseline (height scaled by progress), and progress 0 draws none.
+      if (progress > 0) {
+        const bottom = plot.y + plot.h
+        for (const bar of geometry.bars) {
+          if (!(bar.w > 0)) continue
+          const weight = weightAt(bar.index)
+          ctx.globalAlpha = 1
+          ctx.fillStyle = weight > 0 ? emphasizeColor(barColor, weight) : barColor
+          const height = bar.h * progress
+          ctx.fillRect(bar.x, bottom - height, bar.w, height)
+        }
       }
       ctx.globalAlpha = 1
 
-      // the request polyline
-      if (geometry.line.length > 1) {
-        ctx.beginPath()
-        for (let index = 0; index < geometry.line.length; index += 1) {
-          const point = geometry.line[index]
-          if (index === 0) ctx.moveTo(point.x, point.y)
-          else ctx.lineTo(point.x, point.y)
+      // the reveal x shared by the polyline sweep and the dots
+      const revealX = plot.x + plot.w * progress
+
+      // the request polyline, swept left-to-right: only segments up to
+      // revealX draw, with the segment crossing it interpolated to revealX.
+      // At progress 1 the original full path is drawn unchanged.
+      if (geometry.line.length > 1 && progress > 0) {
+        let path = null
+        if (progress >= 1) {
+          path = geometry.line
+        } else {
+          path = []
+          for (let index = 0; index < geometry.line.length; index += 1) {
+            const point = geometry.line[index]
+            if (point.x <= revealX) {
+              path.push(point)
+              continue
+            }
+            const previous = index > 0 ? geometry.line[index - 1] : null
+            if (previous && revealX > previous.x && point.x > previous.x) {
+              const ratio = (revealX - previous.x) / (point.x - previous.x)
+              path.push({ x: revealX, y: previous.y + (point.y - previous.y) * ratio })
+            }
+            break
+          }
         }
-        ctx.strokeStyle = lineColor
-        ctx.lineWidth = 2
-        ctx.stroke()
+        if (path.length > 1) {
+          ctx.beginPath()
+          for (let index = 0; index < path.length; index += 1) {
+            const point = path[index]
+            if (index === 0) ctx.moveTo(point.x, point.y)
+            else ctx.lineTo(point.x, point.y)
+          }
+          ctx.strokeStyle = lineColor
+          ctx.lineWidth = 2
+          ctx.stroke()
+        }
       }
 
-      // the request dots; the hovered slot's dot grows toward DOT_RADIUS_MAX
+      // the request dots, appearing once the sweep passes them; the
+      // hovered slot's dot grows toward DOT_RADIUS_MAX
       for (const point of geometry.line) {
+        if (point.x > revealX) continue
         const weight = weightAt(point.index)
         ctx.beginPath()
         ctx.arc(point.x, point.y, DOT_RADIUS_MIN + weight * (DOT_RADIUS_MAX - DOT_RADIUS_MIN), 0, Math.PI * 2)
@@ -583,11 +640,13 @@ window.__ModuleLoader__.load({
       easeHover,
       capFirstElapsed,
       easeBand,
+      easeChartDraw,
       emphasizeColor,
       HOVER_FADE_MS,
       HOVER_BAND_MS,
       HOVER_FIRST_FRAME_MS,
       HOVER_BAR_LIFT,
+      CHART_DRAW_MS,
     }
   },
 })
