@@ -21,8 +21,12 @@ window.__ModuleLoader__.load({
     /** Size of the gauge canvas in CSS pixels (matches the CSS rule). */
     const GAUGE_SIZE = 120
 
-    /** Rendered chart height in CSS pixels (matches the CSS rule). */
-    const CHART_HEIGHT = 180
+    /**
+     * Rendered chart height in CSS pixels (matches the CSS rule). 223px +
+     * the 16px legend line + the 10px week-chart gap = 249px, the details
+     * card height, so toggling chart/details keeps the dialog height fixed.
+     */
+    const CHART_HEIGHT = 223
 
     /** Default chart width when the canvas has not been measured yet. */
     const CHART_DEFAULT_WIDTH = 320
@@ -1096,6 +1100,32 @@ window.__ModuleLoader__.load({
           e: format.formatExact(totalTokens),
           c: format.formatExact(totalCalls),
         })
+        // Static inline icons for the view switch (no icon-package require):
+        // chart view → table figure, details view → chart figure.
+        const switchIcon = (name) => h('svg', {
+          className: 'dtt-details-icon',
+          'data-dtt-icon': name,
+          viewBox: '0 0 12 12',
+          width: 12,
+          height: 12,
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.4,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+          focusable: 'false',
+        },
+        ...(name === 'table'
+          ? [
+              h('rect', { x: 1.75, y: 1.75, width: 8.5, height: 8.5, rx: 1.25 }),
+              h('path', { d: 'M1.75 4.5h8.5M1.75 7.5h8.5M4.5 1.75v8.5' }),
+            ]
+          : [
+              h('path', { d: 'M1.75 1.75v8.5h8.5' }),
+              h('path', { d: 'M4.25 10.25V7.5M6.5 10.25V4.75M8.75 10.25V2.75' }),
+            ]),
+        )
         const detailsButton = h('button', {
           type: 'button',
           className: 'dtt-details-btn',
@@ -1118,21 +1148,7 @@ window.__ModuleLoader__.load({
           },
         },
         h('span', null, expanded ? t('detailsBack') : t('detailsShow')),
-        h('svg', {
-          className: 'dtt-chevron' + (expanded ? ' dtt-chevron-open' : ''),
-          viewBox: '0 0 12 12',
-          width: 12,
-          height: 12,
-          fill: 'none',
-          stroke: 'currentColor',
-          strokeWidth: 1.5,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          'aria-hidden': 'true',
-          focusable: 'false',
-        },
-        h('path', { d: 'M2.5 4.5L6 8L9.5 4.5' }),
-        ),
+        switchIcon(expanded ? 'chart' : 'table'),
         )
 
         const chartPointer = (event) => {

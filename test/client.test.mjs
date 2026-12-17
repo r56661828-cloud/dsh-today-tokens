@@ -340,13 +340,14 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-week-chart\[hidden\]\{display:none;\}/)
   assert.doesNotMatch(CSS, /\.dtt-details-closed/)
   assert.doesNotMatch(CSS, /\.dtt-details\{/)
-  // narrow screens: today area stacks, the chart shrinks, details scroll
+  // narrow screens: today area stacks, details scroll; the chart keeps
+  // its full height so switching views never changes the dialog height
   assert.match(CSS, /@media \(max-width:559px\)\{[^@]*\.dtt-today\{[^}]*flex-direction:column/)
-  // the 160px override lives ONLY inside the media block: a broken block
-  // close would leave a stray global rule (desktop charts at 160px) and an
-  // orphan `}` — pin the whole one-line block instead
-  assert.match(CSS, /@media \(max-width:559px\)\{\.dtt-today\{flex-direction:column;align-items:stretch;\}\.dtt-chart-canvas\{height:160px;\}\}/)
-  assert.equal((CSS.match(/height:160px/g) || []).length, 1)
+  // pin the whole one-line media block: a broken block close would leave a
+  // stray global rule and an orphan `}`
+  assert.match(CSS, /@media \(max-width:559px\)\{\.dtt-today\{flex-direction:column;align-items:stretch;\}\}/)
+  assert.doesNotMatch(CSS, /@media \(max-width:559px\)\{[^@]*\.dtt-chart-canvas/)
+  assert.doesNotMatch(CSS, /height:160px/)
   // the stylesheet stays brace-balanced (no orphan closing rule anywhere)
   assert.equal(CSS.split('{').length, CSS.split('}').length)
   assert.match(CSS, /\.dtt-details-scroll\{[^}]*overflow-x:auto/)
@@ -402,7 +403,7 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.doesNotMatch(CSS, /\.dtt-tooltip\{[^}]*top:/)
   assert.doesNotMatch(CSS, /\.dtt-tooltip\{[^}]*transform:/)
   assert.match(CSS, /\.dtt-table\{[^}]*min-width:380px/)
-  assert.match(CSS, /\.dtt-chart-canvas\{[^}]*width:100%;height:180px/)
+  assert.match(CSS, /\.dtt-chart-canvas\{[^}]*width:100%;height:223px/)
   assert.match(CSS, /\.dtt-legend-swatch\{[^}]*background:var\(--dsw-alias-state-business-primary/)
   assert.match(CSS, /\.dtt-legend-line\{[^}]*border-top:2px solid var\(--dsw-alias-label-primary/)
   assert.match(CSS, /\.dtt-table td\{[^}]*font-variant-numeric:tabular-nums/)
@@ -414,6 +415,33 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   for (const ghost of ['--dsw-alias-mask,', '--dsw-alias-bg-float', '--dsw-alias-bg-primary', '--dsw-shadow-lg', '--dsw-elevation-lg,', '--dsw-alias-border-primary', '--dsw-alias-state-warning-primary']) {
     assert.equal(CSS.includes(ghost), false, `ghost token ${ghost} must be gone`)
   }
+})
+
+test('css: view-switch icons and equal-height chart / details views', async () => {
+  const { CSS } = harness.mods.get('client.css.js').exports
+  const { CHART_HEIGHT } = harness.mods.get('client.modal.js').exports
+  // the rendered chart height matches the stylesheet rule
+  assert.equal(CHART_HEIGHT, 223)
+  assert.match(CSS, /\.dtt-chart-canvas\{display:block;width:100%;height:223px;\}/)
+  // the switch icon is a static inline SVG: no rotating chevron leftovers
+  assert.match(CSS, /\.dtt-details-icon\{width:12px;height:12px;flex:none;display:block;\}/)
+  assert.doesNotMatch(CSS, /\.dtt-chevron/)
+  assert.doesNotMatch(CSS, /@media \(prefers-reduced-motion:reduce\)\{[^@]*chevron/)
+  // 223px canvas + 16px legend line-height + 10px week-chart gap = 249px,
+  // the measured height of the details card (table rows are all 30px).
+  assert.match(CSS, /\.dtt-week-chart\{width:100%;display:flex;flex-direction:column;gap:10px;\}/)
+  assert.match(CSS, /\.dtt-legend-item\{[^}]*line-height:16px/)
+  // the all-zero empty state occupies the same 223px box as the canvas so
+  // the dialog height also stays put when toggling a zero week
+  assert.match(CSS, /\.dtt-empty-week\{[^}]*box-sizing:border-box;[^}]*min-height:223px/)
+  assert.match(CSS, /\.dtt-empty-week\{[^}]*display:flex;align-items:center;justify-content:center/)
+  // details table geometry: 1 header + 7 rows, every row fixed at 30px
+  assert.match(CSS, /\.dtt-table th\{[^}]*height:30px/)
+  assert.match(CSS, /\.dtt-table td\{[^}]*height:30px/)
+  // horizontal scrolling on narrow screens must not grow the card through
+  // a layout-taking scrollbar: rows keep 30px and the bar stays hidden
+  assert.match(CSS, /\.dtt-details-scroll\{[^}]*overflow-x:auto;[^}]*scrollbar-width:none;/)
+  assert.match(CSS, /\.dtt-details-scroll::-webkit-scrollbar\{display:none;\}/)
 })
 
 test('store: first round, 15s polling, failure marks stale and keeps the old value, stop cleans up', async (t) => {
@@ -865,6 +893,27 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   assert.equal(detailsBtn.props['aria-expanded'], false)
   assert.equal(detailsBtn.props['aria-controls'], 'dtt-week-body')
   assert.equal(detailsBtn.children[0].children[0], '查看明细')
+  const assertSwitchIcon = (button, iconName) => {
+    assert.equal(button.children.length, 2)
+    const icon = button.children[1]
+    assert.equal(icon.tag, 'svg')
+    assert.equal(icon.props.className, 'dtt-details-icon')
+    assert.equal(icon.props['data-dtt-icon'], iconName)
+    assert.equal(icon.props.viewBox, '0 0 12 12')
+    assert.equal(icon.props.width, 12)
+    assert.equal(icon.props.height, 12)
+    assert.equal(icon.props.fill, 'none')
+    assert.equal(icon.props.stroke, 'currentColor')
+    assert.ok(icon.props.strokeWidth >= 1.3 && icon.props.strokeWidth <= 1.5)
+    assert.equal(icon.props.strokeLinecap, 'round')
+    assert.equal(icon.props.strokeLinejoin, 'round')
+    assert.equal(icon.props['aria-hidden'], 'true')
+    assert.equal(icon.props.focusable, 'false')
+    assert.ok(icon.children.length >= 1, 'the icon carries real geometry')
+    assert.equal(JSON.stringify(button).includes('dtt-chevron'), false)
+  }
+  // chart view: 「查看明细」on the left, a table icon on the right
+  assertSwitchIcon(detailsBtn, 'table')
 
   const weekBody = week.children[1]
   assert.equal(weekBody.props.id, 'dtt-week-body')
@@ -956,6 +1005,8 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   assert.equal(expandedBtn.props['aria-expanded'], true)
   assert.equal(expandedBtn.props['aria-controls'], 'dtt-week-body')
   assert.equal(expandedBtn.children[0].children[0], '返回图表')
+  // details view: 「返回图表」on the left, a chart icon on the right
+  assertSwitchIcon(expandedBtn, 'chart')
   // switching back shows the chart view again and removes the table
   expandedBtn.props.onClick()
   const backTree = Modal()
@@ -966,6 +1017,7 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   const backBtn = backTree.children[0].children[3].children[0].children[1]
   assert.equal(backBtn.props['aria-expanded'], false)
   assert.equal(backBtn.children[0].children[0], '查看明细')
+  assertSwitchIcon(backBtn, 'table')
 
   const text = []
   const walk = (node) => {
@@ -1090,7 +1142,9 @@ test('modal: a zero week shows the empty state and keeps the totals and details 
   assert.equal(findTag(week, 'canvas').length, 0)
   const weekTotal = week.children[0].children[0].children[1]
   assert.equal(weekTotal.children[0], '合计 0 tokens · 0 次请求')
-  assert.equal(week.children[0].children[1].tag, 'button') // details button stays
+  const zeroDetailsBtn = week.children[0].children[1]
+  assert.equal(zeroDetailsBtn.tag, 'button') // details button stays
+  assert.equal(zeroDetailsBtn.children[1].props['data-dtt-icon'], 'table')
 
   // details view still works on a zero week: the empty state is hidden with
   // the chart view and only the 7 zero rows show
@@ -1100,6 +1154,7 @@ test('modal: a zero week shows the empty state and keeps the totals and details 
   const detailsWeekBody = detailsWeek.children[1]
   assert.equal(detailsWeekBody.children[0].props.hidden, true)
   assert.ok(findTag(detailsWeekBody.children[0], 'div').find((node) => node.props.className === 'dtt-empty-week'))
+  assert.equal(detailsWeek.children[0].children[1].children[1].props['data-dtt-icon'], 'chart')
   assert.equal(findTag(detailsWeekBody, 'table').length, 1)
   assert.equal(findTag(detailsWeekBody, 'tbody')[0].children.length, 7)
 })

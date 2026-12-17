@@ -113,8 +113,7 @@ window.__ModuleLoader__.load({
       'font:inherit;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);}',
       '.dtt-details-btn:hover{color:var(--dsw-alias-label-primary);}',
       '.dtt-details-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary,var(--dsw-alias-label-primary));}',
-      '.dtt-chevron{width:12px;height:12px;flex:none;display:block;transition:transform 160ms ease;}',
-      '.dtt-chevron-open{transform:rotate(180deg);}',
+      '.dtt-details-icon{width:12px;height:12px;flex:none;display:block;}',
       // The chart legend: one swatch per series, DOM text only.
       '.dtt-legend{display:flex;align-items:center;gap:16px;}',
       '.dtt-legend-item{display:flex;align-items:center;gap:6px;font-size:11px;line-height:16px;',
@@ -125,7 +124,9 @@ window.__ModuleLoader__.load({
       'border-top:2px solid var(--dsw-alias-label-primary,rgba(128,128,128,0.9));}',
       // The chart itself: relative container so the tooltip can clamp inside.
       '.dtt-chart{position:relative;width:100%;}',
-      '.dtt-chart-canvas{display:block;width:100%;height:180px;}',
+      // 223px canvas + 16px legend line-height + 10px week-chart gap = 249px,
+      // the details card height: toggling views keeps the dialog height fixed.
+      '.dtt-chart-canvas{display:block;width:100%;height:223px;}',
       // The tooltip is placed entirely by the inline left/top style that
       // follows the pointer (at its upper right, flipped to the upper left
       // when crowded). Horizontally it is clamped inside this relative
@@ -154,13 +155,21 @@ window.__ModuleLoader__.load({
       '.dtt-tooltip-failure{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-primary));}',
       '.dtt-tooltip-visible{opacity:1;visibility:visible;',
       'transition:opacity 200ms cubic-bezier(0.23,1,0.32,1) 0s,visibility 0s linear 0s;}',
-      '.dtt-empty-week{width:100%;text-align:center;font-size:13px;line-height:20px;',
-      'color:var(--dsw-alias-label-tertiary);padding:24px 0;}',
+      // All-zero empty state: the same 223px box as the chart canvas (under
+      // the same 16px legend + 10px gap) so a zero week also toggles at the
+      // details card height (249px) and never changes the dialog height.
+      '.dtt-empty-week{width:100%;box-sizing:border-box;min-height:223px;display:flex;',
+      'align-items:center;justify-content:center;text-align:center;font-size:13px;line-height:20px;',
+      'color:var(--dsw-alias-label-tertiary);}',
       // Details table: a hairline card with a rounded clip around the scroll
       // area, which stays horizontally scrollable on narrow screens.
       '.dtt-details-card{overflow:hidden;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.25));',
       'border-radius:12px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#fff) 2.5%,transparent);}',
-      '.dtt-details-scroll{width:100%;overflow-x:auto;}',
+      // The narrow-screen horizontal scrollbar is hidden so a layout-taking
+      // classic scrollbar can never grow the card (and the dialog) taller
+      // than the chart view; wheel/trackpad/touch scrolling still works.
+      '.dtt-details-scroll{width:100%;overflow-x:auto;scrollbar-width:none;}',
+      '.dtt-details-scroll::-webkit-scrollbar{display:none;}',
       // A min-width keeps the table readable on narrow screens, where the
       // scroll wrapper takes over instead of squeezing the columns.
       '.dtt-table{width:100%;min-width:380px;border-collapse:collapse;font-size:12px;line-height:18px;}',
@@ -207,12 +216,13 @@ window.__ModuleLoader__.load({
       '.dtt-d3{animation-delay:210ms;}',
       '.dtt-d4{animation-delay:280ms;}',
       '.dtt-d5{animation-delay:350ms;}',
-      // Narrow screens: today's area stacks vertically, the chart shrinks, the
-      // details table scrolls sideways instead of squeezing.
-      '@media (max-width:559px){.dtt-today{flex-direction:column;align-items:stretch;}.dtt-chart-canvas{height:160px;}}',
+      // Narrow screens: today's area stacks vertically and the details table
+      // scrolls sideways instead of squeezing. The chart keeps its 223px
+      // height so switching views still leaves the dialog height unchanged.
+      '@media (max-width:559px){.dtt-today{flex-direction:column;align-items:stretch;}}',
       // Short viewports: scroll the dialog instead of clipping it.
       '@media (max-height:640px){.dtt-dialog{gap:10px;padding:14px;}}',
-      '@media (prefers-reduced-motion:reduce){.dtt-rise{animation:none;}.dtt-spinner{animation:none;}.dtt-chevron{transition:none;}.dtt-tooltip{transition:none;}.dtt-table td{transition:none;}}',
+      '@media (prefers-reduced-motion:reduce){.dtt-rise{animation:none;}.dtt-spinner{animation:none;}.dtt-tooltip{transition:none;}.dtt-table td{transition:none;}}',
     ].join('')
     return { CSS }
   },
