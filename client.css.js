@@ -101,6 +101,13 @@ window.__ModuleLoader__.load({
       '.dtt-week-heading{min-width:0;display:flex;flex-direction:column;gap:2px;}',
       '.dtt-week-total{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);',
       'font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      // The week body holds two mutually exclusive views: the chart view
+      // (legend + chart or empty state) and the details card. The chart
+      // view is hidden with [hidden] rather than unmounted so its canvas
+      // stays observed by the dialog's ResizeObserver.
+      '.dtt-week-body{width:100%;}',
+      '.dtt-week-chart{width:100%;display:flex;flex-direction:column;gap:10px;}',
+      '.dtt-week-chart[hidden]{display:none;}',
       '.dtt-details-btn{flex:none;appearance:none;background:none;border:none;cursor:pointer;',
       'display:flex;align-items:center;gap:4px;padding:4px 6px;border-radius:var(--dsw-radius-md,8px);',
       'font:inherit;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);}',
@@ -149,11 +156,8 @@ window.__ModuleLoader__.load({
       'transition:opacity 200ms cubic-bezier(0.23,1,0.32,1) 0s,visibility 0s linear 0s;}',
       '.dtt-empty-week{width:100%;text-align:center;font-size:13px;line-height:20px;',
       'color:var(--dsw-alias-label-tertiary);padding:24px 0;}',
-      // Details table: collapsed by default; a hairline card with a rounded
-      // clip around the scroll area, which stays horizontally scrollable on
-      // narrow screens.
-      '.dtt-details{width:100%;}',
-      '.dtt-details-closed{display:none;}',
+      // Details table: a hairline card with a rounded clip around the scroll
+      // area, which stays horizontally scrollable on narrow screens.
       '.dtt-details-card{overflow:hidden;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.25));',
       'border-radius:12px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#fff) 2.5%,transparent);}',
       '.dtt-details-scroll{width:100%;overflow-x:auto;}',

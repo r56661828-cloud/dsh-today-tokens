@@ -3,8 +3,8 @@
  * `shell.overlay` slot: a themed overlay with one centered dialog card —
  * while the day's data loads, a spinner placeholder; once ready, today's
  * token hero with the success-rate gauge ring, the day's three call
- * counters, and a near-7-days section (bar/line chart with hover tooltip,
- * plus an expandable details table).
+ * counters, and a near-7-days section with two mutually exclusive views
+ * (bar/line chart with hover tooltip, or the details table).
  *
  * Everything here rides theme tokens and the shared stores; the chunk owns
  * the dialog lifecycle (Esc stack guard, focus trap and restore, observers)
@@ -27,8 +27,8 @@ window.__ModuleLoader__.load({
     /** Default chart width when the canvas has not been measured yet. */
     const CHART_DEFAULT_WIDTH = 320
 
-    /** The details table's id, the expand button's `aria-controls` target. */
-    const DETAILS_ID = 'dtt-details-table'
+    /** The week view container's id, the switch button's `aria-controls` target. */
+    const WEEK_BODY_ID = 'dtt-week-body'
 
     /** Conservative fallback width for a tooltip that cannot be measured yet. */
     const TOOLTIP_FALLBACK_WIDTH = 150
@@ -603,10 +603,6 @@ window.__ModuleLoader__.load({
         raf: null,
         first: false,
       }
-      // The original `days` index of the hovered details row (old → new),
-      // or null. Kept outside the chart hover store so row hover never
-      // shows or moves the tooltip, and chart hover never identifies a row.
-      let tableRowIndex = null
       const detailsListeners = new Set()
       let detailsExpanded = false
       const detailsEmit = () => {
@@ -709,15 +705,26 @@ window.__ModuleLoader__.load({
           if (!canvas || !canvas.getContext) return
           const doc = typeof document !== 'undefined' ? document : null
           if (!doc || !chart) return
+          // The details view hides the chart view with display:none; its
+          // canvas stays mounted (so the ResizeObserver keeps observing
+          // it) but there is nothing to paint while hidden, and measuring
+          // a hidden canvas would cache the fallback size.
+          if (detailsStore.getSnapshot()) return
           // Layout is measured on open/resize, then reused by hover frames.
           const cachedWidth = chartWidthRef.current
           const cachedHeight = chartHeightRef.current
+          const measuredWidth = typeof canvas.clientWidth === 'number' && Number.isFinite(canvas.clientWidth) && canvas.clientWidth > 0
+            ? canvas.clientWidth
+            : 0
+          const measuredHeight = typeof canvas.clientHeight === 'number' && Number.isFinite(canvas.clientHeight) && canvas.clientHeight > 0
+            ? canvas.clientHeight
+            : 0
           const width = typeof cachedWidth === 'number' && cachedWidth > 0
             ? cachedWidth
-            : (typeof canvas.clientWidth === 'number' && canvas.clientWidth > 0 ? canvas.clientWidth : CHART_DEFAULT_WIDTH)
+            : (measuredWidth > 0 ? measuredWidth : CHART_DEFAULT_WIDTH)
           const height = typeof cachedHeight === 'number' && cachedHeight > 0
             ? cachedHeight
-            : (typeof canvas.clientHeight === 'number' && canvas.clientHeight > 0 ? canvas.clientHeight : CHART_HEIGHT)
+            : (measuredHeight > 0 ? measuredHeight : CHART_HEIGHT)
           const dpr = doc.defaultView && Number.isFinite(doc.defaultView.devicePixelRatio) ? doc.defaultView.devicePixelRatio : 1
           const pixelWidth = Math.max(1, Math.round(width * dpr))
           const pixelHeight = Math.max(1, Math.round(height * dpr))
@@ -728,8 +735,12 @@ window.__ModuleLoader__.load({
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
           const colors = resolveColors(doc).chart
           const geometry = chart.layoutChart(width, height, daysRef.current)
-          chartWidthRef.current = width
-          chartHeightRef.current = height
+          // Only remember real layout dimensions; a hidden or unlaid-out
+          // canvas must not poison the cache with the fallback values.
+          if (measuredWidth > 0 && measuredHeight > 0) {
+            chartWidthRef.current = width
+            chartHeightRef.current = height
+          }
           chart.drawChart(ctx, geometry, daysRef.current, {
             labels: {
               left: (value) => format.formatCompact(value),
@@ -757,7 +768,9 @@ window.__ModuleLoader__.load({
           drawChartCanvas()
           // Cache the tooltip's vertical floor relative to the chart;
           // pointer moves reuse it until the layout changes (resize/scroll).
-          pointerState.minTop = tooltipMinTop(chartBlockRef.current, dialogRef.current)
+          if (!detailsStore.getSnapshot()) {
+            pointerState.minTop = tooltipMinTop(chartBlockRef.current, dialogRef.current)
+          }
         }
 
         // --- the hover highlight animation (canvas only, no React state) ---
@@ -769,6 +782,24 @@ window.__ModuleLoader__.load({
             } catch { /* the handle is already gone */ }
           }
           hoverAnim.raf = null
+        }
+        // Drop every transient chart-hover state: used when entering the
+        // details view (chart hidden) and when the dialog closes.
+        const clearChartHover = () => {
+          stopHoverAnim()
+          hoverStore.reset()
+          pointerState.x = pointerState.y = pointerState.width = pointerState.height = pointerState.minTop = null
+          lastHoverDay = null
+          hoverAnim.weights.current = []
+          hoverAnim.weights.from = null
+          hoverAnim.weights.target = null
+          hoverAnim.band.visible = false
+          hoverAnim.band.target = null
+          hoverAnim.band.position = null
+          hoverAnim.band.slide = false
+          hoverAnim.band.from = null
+          hoverAnim.band.to = null
+          hoverAnim.first = false
         }
         const paintHover = () => {
           if (drawChartRef.current) drawChartRef.current()
@@ -858,13 +889,10 @@ window.__ModuleLoader__.load({
         }
 
         // One convergence point for the chart emphasis target: the chart's
-        // hover index has priority over the table row index, so enter/leave
-        // events from either surface cannot race each other. Only the
-        // chart-only hover animation is driven here — no tooltip pointer
-        // state, sizing, or hoverStore writes.
+        // hover index drives the chart-only highlight animation. No tooltip
+        // pointer state, sizing, or hoverStore writes happen here.
         const syncHoverHighlight = () => {
-          const chartIndex = hoverStore.getSnapshot()
-          const index = chartIndex !== null ? chartIndex : tableRowIndex
+          const index = hoverStore.getSnapshot()
           const target = typeof index === 'number' && Number.isInteger(index) && index >= 0 ? index : null
           startHoverAnim(hoverTargets(target), target)
         }
@@ -935,27 +963,12 @@ window.__ModuleLoader__.load({
           return () => {
             cleanup()
             // closing clears the transient states for the next open
-            hoverStore.reset()
-            tableRowIndex = null
+            clearChartHover()
             detailsStore.reset()
-            pointerState.x = pointerState.y = pointerState.width = pointerState.height = pointerState.minTop = null
             chartWidthRef.current = null
             chartHeightRef.current = null
             tooltipMetrics.width = TOOLTIP_FALLBACK_WIDTH
             tooltipMetrics.height = TOOLTIP_FALLBACK_HEIGHT
-            lastHoverDay = null
-            // stop any in-flight highlight fade and clear its state
-            stopHoverAnim()
-            hoverAnim.weights.current = []
-            hoverAnim.weights.target = null
-            hoverAnim.weights.from = null
-            hoverAnim.band.visible = false
-            hoverAnim.band.target = null
-            hoverAnim.band.position = null
-            hoverAnim.band.slide = false
-            hoverAnim.band.from = null
-            hoverAnim.band.to = null
-            hoverAnim.first = false
             // the next open resolves theme tokens fresh
             colorCache.ready = false
             colorCache.gauge = null
@@ -1087,18 +1100,24 @@ window.__ModuleLoader__.load({
           type: 'button',
           className: 'dtt-details-btn',
           'aria-expanded': expanded,
-          'aria-controls': DETAILS_ID,
+          'aria-controls': WEEK_BODY_ID,
           onClick: () => {
-            const wasExpanded = detailsStore.getSnapshot()
-            detailsStore.toggle()
-            // collapsing removes the rows: drop their highlight index too
-            if (wasExpanded) {
-              tableRowIndex = null
-              syncHoverHighlight()
+            const enteringDetails = !detailsStore.getSnapshot()
+            if (enteringDetails) {
+              // the chart view is about to be hidden: stop the highlight
+              // animation and drop hover/tooltip state so nothing lingers
+              clearChartHover()
+            } else {
+              // returning to the chart: remeasure the now-visible canvas
+              // on the next redraw instead of reusing a hidden-period size
+              chartWidthRef.current = null
+              chartHeightRef.current = null
+              pointerState.minTop = null
             }
+            detailsStore.toggle()
           },
         },
-        h('span', null, expanded ? t('detailsHide') : t('detailsShow')),
+        h('span', null, expanded ? t('detailsBack') : t('detailsShow')),
         h('svg', {
           className: 'dtt-chevron' + (expanded ? ' dtt-chevron-open' : ''),
           viewBox: '0 0 12 12',
@@ -1234,6 +1253,55 @@ window.__ModuleLoader__.load({
           ),
         )
 
+        // Chart view: legend + chart (or the all-zero empty state). It stays
+        // mounted in the details view, hidden with [hidden], so the chart
+        // canvas keeps its ResizeObserver for the whole open lifecycle.
+        const weekChart = h('div', {
+          className: 'dtt-week-chart',
+          hidden: expanded,
+        },
+        legend,
+        weekAllZero
+          ? h('div', { className: 'dtt-empty-week' }, t('weekEmpty'))
+          : chartBlock,
+        )
+
+        // Details view: lists the 7 days newest first and gives the hidden
+        // chart canvas an accessible, exact-data equivalent.
+        const detailRows = days.map((day) => day).reverse()
+        const detailsCard = expanded
+          ? h('div', { className: 'dtt-details-card' },
+            h('div', { className: 'dtt-details-scroll' },
+              h('table', { className: 'dtt-table' },
+                h('thead', null, h('tr', null,
+                  h('th', { scope: 'col' }, t('colDate')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colTokens')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colCalls')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colSuccess')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colFailure')),
+                )),
+                h('tbody', null, ...detailRows.map((day) => {
+                  const isToday = day.date === todayKey
+                  const hasFailure = typeof day.failure === 'number' && day.failure > 0
+                  return h('tr', {
+                    key: day.date,
+                    ...(isToday ? { className: 'dtt-tr-today' } : {}),
+                  },
+                  h('td', { className: 'dtt-td-date' },
+                    h('span', { className: 'dtt-td-date-text' }, format.formatMonthDay(day.date)),
+                    ...(isToday ? [h('span', { className: 'dtt-today-chip' }, t('todayMark'))] : []),
+                  ),
+                  h('td', { className: 'dtt-td-num dtt-td-tokens' }, format.formatExact(day.tokens)),
+                  h('td', { className: 'dtt-td-num' }, format.formatExact(day.calls)),
+                  h('td', { className: 'dtt-td-num' }, format.formatExact(day.success)),
+                  h('td', { className: 'dtt-td-num ' + (hasFailure ? 'dtt-td-failure' : 'dtt-td-zero') }, format.formatExact(day.failure)),
+                  )
+                })),
+              ),
+            ),
+          )
+          : null
+
         const weekSection = h('section', {
           className: 'dtt-week dtt-rise dtt-d4',
           'aria-label': weekTotalTitle,
@@ -1252,60 +1320,10 @@ window.__ModuleLoader__.load({
           ),
           detailsButton,
         ),
-        legend,
-        weekAllZero
-          ? h('div', { className: 'dtt-empty-week' }, t('weekEmpty'))
-          : chartBlock,
-        )
-
-        // Details table: collapsed by default; expanded it lists the 7 days
-        // newest first and gives the chart's hidden canvas an accessible,
-        // exact-data equivalent.
-        const detailRows = days.map((day, dayIndex) => ({ day, dayIndex })).reverse()
-        const detailsSection = h('div', {
-          id: DETAILS_ID,
-          className: 'dtt-details' + (expanded ? '' : ' dtt-details-closed'),
-        },
-        expanded
-          ? h('div', { className: 'dtt-details-card' },
-            h('div', { className: 'dtt-details-scroll' },
-              h('table', { className: 'dtt-table' },
-                h('thead', null, h('tr', null,
-                  h('th', { scope: 'col' }, t('colDate')),
-                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colTokens')),
-                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colCalls')),
-                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colSuccess')),
-                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colFailure')),
-                )),
-                h('tbody', null, ...detailRows.map(({ day, dayIndex }) => {
-                  const isToday = day.date === todayKey
-                  const hasFailure = typeof day.failure === 'number' && day.failure > 0
-                  return h('tr', {
-                    key: day.date,
-                    ...(isToday ? { className: 'dtt-tr-today' } : {}),
-                    onPointerEnter: () => {
-                      tableRowIndex = dayIndex
-                      syncHoverHighlight()
-                    },
-                    onPointerLeave: () => {
-                      if (tableRowIndex === dayIndex) tableRowIndex = null
-                      syncHoverHighlight()
-                    },
-                  },
-                  h('td', { className: 'dtt-td-date' },
-                    h('span', { className: 'dtt-td-date-text' }, format.formatMonthDay(day.date)),
-                    ...(isToday ? [h('span', { className: 'dtt-today-chip' }, t('todayMark'))] : []),
-                  ),
-                  h('td', { className: 'dtt-td-num dtt-td-tokens' }, format.formatExact(day.tokens)),
-                  h('td', { className: 'dtt-td-num' }, format.formatExact(day.calls)),
-                  h('td', { className: 'dtt-td-num' }, format.formatExact(day.success)),
-                  h('td', { className: 'dtt-td-num ' + (hasFailure ? 'dtt-td-failure' : 'dtt-td-zero') }, format.formatExact(day.failure)),
-                  )
-                })),
-              ),
-            ),
-          )
-          : null,
+        h('div', { id: WEEK_BODY_ID, className: 'dtt-week-body' },
+          weekChart,
+          ...(expanded ? [detailsCard] : []),
+        ),
         )
 
         const meta = h('div', { className: 'dtt-meta dtt-rise dtt-d5' },
@@ -1328,7 +1346,6 @@ window.__ModuleLoader__.load({
         ),
         h('hr', { className: 'dtt-divider' }),
         weekSection,
-        detailsSection,
         h('footer', { className: 'dtt-modal-foot' },
           h('p', { className: 'dtt-scope' }, t('scope')),
           meta,
@@ -1349,7 +1366,7 @@ window.__ModuleLoader__.load({
       TOOLTIP_GAP,
       GAUGE_SIZE,
       CHART_HEIGHT,
-      DETAILS_ID,
+      WEEK_BODY_ID,
     }
   },
 })

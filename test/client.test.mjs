@@ -147,7 +147,7 @@ function fakeCtx() {
             weekTotal: { zh: '合计 {v} tokens · {c} 次请求', en: 'Total {v} tokens · {c} requests' },
             weekTotalTitle: { zh: '近 7 日合计 {e} tokens · {c} 次请求', en: '7-day total {e} tokens · {c} requests' },
             detailsShow: { zh: '查看明细', en: 'View details' },
-            detailsHide: { zh: '收起明细', en: 'Hide details' },
+            detailsBack: { zh: '返回图表', en: 'Back to chart' },
             legendTokens: { zh: 'Tokens（柱）', en: 'Tokens (bars)' },
             legendCalls: { zh: '请求数（线）', en: 'Requests (line)' },
             weekEmpty: { zh: '近 7 日暂无数据', en: 'No data in the last 7 days' },
@@ -199,6 +199,12 @@ test('apply registers dictionaries, both slots (row + overlay) and store polling
     assert.equal(ctx.dictionaries[0].ns, 'dsh-today-tokens')
     assert.match(ctx.dictionaries[0].dict.zh.wide, /今日.*次请求/)
     assert.match(ctx.dictionaries[0].dict.en.wide, /Today.*requests/)
+    assert.equal(ctx.dictionaries[0].dict.zh.detailsShow, '查看明细')
+    assert.equal(ctx.dictionaries[0].dict.zh.detailsBack, '返回图表')
+    assert.equal(ctx.dictionaries[0].dict.en.detailsShow, 'View details')
+    assert.equal(ctx.dictionaries[0].dict.en.detailsBack, 'Back to chart')
+    assert.equal(ctx.dictionaries[0].dict.zh.detailsHide, undefined)
+    assert.equal(ctx.dictionaries[0].dict.en.detailsHide, undefined)
 
     // two official slots: the sidebar row and the overlay modal
     assert.deepEqual(ctx.slotsInjected, ['sidebar.footer.action', 'shell.overlay'])
@@ -326,6 +332,14 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-section-label\{[^}]*color:var\(--dsw-alias-label-secondary\)/)
   assert.match(CSS, /\.dtt-calls-section\{[^}]*flex-direction:column/)
   assert.match(CSS, /\.dtt-close-icon\{width:16px;height:16px;flex:none;display:block;/)
+  // near-7-days views: the chart view (legend + chart/empty) and the
+  // details card are mutually exclusive; hiding the chart view keeps its
+  // canvas mounted but display:none so the ResizeObserver stays bound.
+  assert.match(CSS, /\.dtt-week-body\{[^}]*width:100%/)
+  assert.match(CSS, /\.dtt-week-chart\{[^}]*display:flex;flex-direction:column;gap:10px/)
+  assert.match(CSS, /\.dtt-week-chart\[hidden\]\{display:none;\}/)
+  assert.doesNotMatch(CSS, /\.dtt-details-closed/)
+  assert.doesNotMatch(CSS, /\.dtt-details\{/)
   // narrow screens: today area stacks, the chart shrinks, details scroll
   assert.match(CSS, /@media \(max-width:559px\)\{[^@]*\.dtt-today\{[^}]*flex-direction:column/)
   // the 160px override lives ONLY inside the media block: a broken block
@@ -391,7 +405,6 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-chart-canvas\{[^}]*width:100%;height:180px/)
   assert.match(CSS, /\.dtt-legend-swatch\{[^}]*background:var\(--dsw-alias-state-business-primary/)
   assert.match(CSS, /\.dtt-legend-line\{[^}]*border-top:2px solid var\(--dsw-alias-label-primary/)
-  assert.match(CSS, /\.dtt-details-closed\{display:none;\}/)
   assert.match(CSS, /\.dtt-table td\{[^}]*font-variant-numeric:tabular-nums/)
   assert.match(CSS, /@media \(prefers-reduced-motion:reduce\)\{[^@]*\.dtt-spinner\{[^}]*animation:none/)
   // entrance animation only moves opacity/transform, and reduced motion kills it
@@ -641,7 +654,7 @@ function modalT() {
       weekTotal: '合计 {v} tokens · {c} 次请求',
       weekTotalTitle: '近 7 日合计 {e} tokens · {c} 次请求',
       detailsShow: '查看明细',
-      detailsHide: '收起明细',
+      detailsBack: '返回图表',
       legendTokens: 'Tokens（柱）',
       legendCalls: '请求数（线）',
       weekEmpty: '近 7 日暂无数据',
@@ -740,7 +753,7 @@ function createTodayTokensStoreFresh() {
   return createTodayTokensStore({ fetchImpl: fakeFetch([{ body: { ok: true, tokens: 1 } }]) })
 }
 
-test('modal: closed renders nothing; open renders the full dashboard (today + 7 days + details)', async () => {
+test('modal: closed renders nothing; open renders the full dashboard with chart/details view switching', async () => {
   const { createModalComponent } = harness.mods.get('client.modal.js').exports
   const store = readyStore({
     body: { ok: true, date: '2026-12-15', tokens: 120000000, calls: 40, success: 38, failure: 2, days: WEEK_DAYS },
@@ -808,7 +821,9 @@ test('modal: closed renders nothing; open renders the full dashboard (today + 7 
   assert.deepEqual(closeIcon.children.map((child) => child.props.d), ['M2.5 2.5L13.5 13.5', 'M13.5 2.5L2.5 13.5'])
 
   // layout: header, today's area (numbers column + gauge), divider, 7-day
-  // section, details, footer
+  // section (with the views inside it), footer — no separate details
+  // section stacked below the week section
+  assert.equal(dialog.children.length, 5)
   const today = dialog.children[1]
   assert.equal(today.props.className, 'dtt-today')
   assert.deepEqual(today.children.map((child) => child.props.className), [
@@ -848,11 +863,19 @@ test('modal: closed renders nothing; open renders the full dashboard (today + 7 
   const detailsBtn = weekHead.children[1]
   assert.equal(detailsBtn.tag, 'button')
   assert.equal(detailsBtn.props['aria-expanded'], false)
-  assert.equal(detailsBtn.props['aria-controls'], 'dtt-details-table')
+  assert.equal(detailsBtn.props['aria-controls'], 'dtt-week-body')
   assert.equal(detailsBtn.children[0].children[0], '查看明细')
 
+  const weekBody = week.children[1]
+  assert.equal(weekBody.props.id, 'dtt-week-body')
+  assert.match(weekBody.props.className, /dtt-week-body/)
+  assert.equal(weekBody.children.length, 1) // chart view only; no table
+  const weekChart = weekBody.children[0]
+  assert.match(weekChart.props.className, /dtt-week-chart/)
+  assert.equal(weekChart.props.hidden, false)
+
   // legend: swatch = Tokens (bars), line = requests (line)
-  const legend = week.children[1]
+  const legend = weekChart.children[0]
   assert.match(legend.props.className, /dtt-legend/)
   assert.equal(legend.children.length, 2)
   assert.match(legend.children[0].props.className, /dtt-legend-item/)
@@ -864,7 +887,7 @@ test('modal: closed renders nothing; open renders the full dashboard (today + 7 
   // the chart container rides a canvas and the always-mounted tooltip:
   // hidden (no visible class) while nothing hovers, so the first hover
   // can fade the card in through the CSS transition
-  const chartBlock = week.children[2]
+  const chartBlock = weekChart.children[1]
   assert.match(chartBlock.props.className, /dtt-chart/)
   assert.equal(typeof chartBlock.props.onPointerMove, 'function')
   assert.equal(typeof chartBlock.props.onPointerDown, 'function')
@@ -877,20 +900,26 @@ test('modal: closed renders nothing; open renders the full dashboard (today + 7 
   assert.ok(hiddenTooltip, 'the tooltip stays mounted for the fade transition')
   assert.equal(hiddenTooltip.props.className, 'dtt-tooltip')
 
-  // details: collapsed by default (wrapper exists, table does not)
-  const details = dialog.children[4]
-  assert.equal(details.props.id, 'dtt-details-table')
-  assert.match(details.props.className, /dtt-details-closed/)
-  assert.equal(findTag(details, 'table').length, 0)
+  // chart view by default: no details table anywhere in the dialog
+  assert.equal(findTag(dialog, 'table').length, 0)
 
-  // expanding renders the card-wrapped table: 7 rows, newest (today)
-  // first, exact values, date text and today chip as separate nodes
+  // switching to details hides the chart view (legend + chart stay mounted
+  // for the canvas lifecycle) and renders the card-wrapped table: 7 rows,
+  // newest (today) first, exact values, date text and today chip as
+  // separate nodes
   detailsBtn.props.onClick()
   const expandedTree = Modal()
-  const expandedDetails = findTag(expandedTree, 'div').find((node) => node.props.id === 'dtt-details-table')
-  assert.match(expandedDetails.props.className, /dtt-details/)
-  assert.equal(expandedDetails.props.className.includes('dtt-details-closed'), false)
-  const detailsCard = expandedDetails.children[0]
+  const expandedDialog = expandedTree.children[0]
+  assert.equal(expandedDialog.children.length, 5) // still no sibling details section
+  const expandedWeek = expandedDialog.children[3]
+  const expandedWeekBody = expandedWeek.children[1]
+  assert.equal(expandedWeekBody.props.id, 'dtt-week-body')
+  const expandedChartView = expandedWeekBody.children[0]
+  assert.equal(expandedChartView.props.hidden, true)
+  assert.match(expandedChartView.props.className, /dtt-week-chart/)
+  assert.ok(findTag(expandedChartView, 'div').find((node) => node.props.className === 'dtt-legend'))
+  assert.equal(findTag(expandedChartView, 'canvas').length, 1)
+  const detailsCard = expandedWeekBody.children[1]
   assert.equal(detailsCard.props.className, 'dtt-details-card')
   const detailsScroll = detailsCard.children[0]
   assert.equal(detailsScroll.props.className, 'dtt-details-scroll')
@@ -901,8 +930,8 @@ test('modal: closed renders nothing; open renders the full dashboard (today + 7 
   assert.deepEqual(bodyRows.map((row) => row.props.key), WEEK_DAYS.map((day) => day.date).reverse())
   for (const row of bodyRows) {
     assert.equal(row.tag, 'tr')
-    assert.equal(typeof row.props.onPointerEnter, 'function')
-    assert.equal(typeof row.props.onPointerLeave, 'function')
+    assert.equal(row.props.onPointerEnter, undefined)
+    assert.equal(row.props.onPointerLeave, undefined)
     assert.equal(row.props.role, undefined)
     assert.equal(row.props.onClick, undefined)
   }
@@ -922,17 +951,21 @@ test('modal: closed renders nothing; open renders the full dashboard (today + 7 
   assert.deepEqual(bodyRows[6].children.slice(1).map((cell) => cell.children[0]), ['0', '0', '0', '0'])
   assert.match(bodyRows[6].children[4].props.className, /dtt-td-zero/)
   assert.doesNotMatch(bodyRows[6].children[4].props.className, /dtt-td-failure/)
-  // the expand button flips its label and state
-  const expandedWeek = expandedTree.children[0].children[3]
+  // the view switch button flips its label and state
   const expandedBtn = expandedWeek.children[0].children[1]
   assert.equal(expandedBtn.props['aria-expanded'], true)
-  assert.equal(expandedBtn.children[0].children[0], '收起明细')
-  // collapsing hides the table again
+  assert.equal(expandedBtn.props['aria-controls'], 'dtt-week-body')
+  assert.equal(expandedBtn.children[0].children[0], '返回图表')
+  // switching back shows the chart view again and removes the table
   expandedBtn.props.onClick()
-  const collapsedTree = Modal()
-  const collapsedDetails = findTag(collapsedTree, 'div').find((node) => node.props.id === 'dtt-details-table')
-  assert.match(collapsedDetails.props.className, /dtt-details-closed/)
-  assert.equal(findTag(collapsedDetails, 'table').length, 0)
+  const backTree = Modal()
+  const backWeekBody = backTree.children[0].children[3].children[1]
+  assert.equal(backWeekBody.children[0].props.hidden, false)
+  assert.equal(backWeekBody.children[0].children[0].props.className, 'dtt-legend')
+  assert.equal(findTag(backTree, 'table').length, 0)
+  const backBtn = backTree.children[0].children[3].children[0].children[1]
+  assert.equal(backBtn.props['aria-expanded'], false)
+  assert.equal(backBtn.children[0].children[0], '查看明细')
 
   const text = []
   const walk = (node) => {
@@ -1049,13 +1082,26 @@ test('modal: a zero week shows the empty state and keeps the totals and details 
   openStore.toggle()
   const tree = Modal()
   const week = tree.children[0].children[3]
-  const empty = week.children[2]
+  const weekChart = week.children[1].children[0]
+  assert.equal(weekChart.props.hidden, false)
+  const empty = weekChart.children[1]
   assert.match(empty.props.className, /dtt-empty-week/)
   assert.equal(empty.children[0], '近 7 日暂无数据')
   assert.equal(findTag(week, 'canvas').length, 0)
   const weekTotal = week.children[0].children[0].children[1]
   assert.equal(weekTotal.children[0], '合计 0 tokens · 0 次请求')
   assert.equal(week.children[0].children[1].tag, 'button') // details button stays
+
+  // details view still works on a zero week: the empty state is hidden with
+  // the chart view and only the 7 zero rows show
+  week.children[0].children[1].props.onClick()
+  const detailsTree = Modal()
+  const detailsWeek = detailsTree.children[0].children[3]
+  const detailsWeekBody = detailsWeek.children[1]
+  assert.equal(detailsWeekBody.children[0].props.hidden, true)
+  assert.ok(findTag(detailsWeekBody.children[0], 'div').find((node) => node.props.className === 'dtt-empty-week'))
+  assert.equal(findTag(detailsWeekBody, 'table').length, 1)
+  assert.equal(findTag(detailsWeekBody, 'tbody')[0].children.length, 7)
 })
 
 test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps to the nearest day', async () => {
@@ -1158,7 +1204,7 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   assert.deepEqual(fading.node.props.style, { left: '162px', top: '53px' }) // position kept
 })
 
-test('modal: details rows drive the chart emphasis in reverse day order without tooltip or row-state leakage', async () => {
+test('modal: chart and details are mutually exclusive views; rows no longer drive chart emphasis', async () => {
   const { createModalComponent } = harness.mods.get('client.modal.js').exports
   const store = readyStore({
     body: { ok: true, date: '2026-12-15', tokens: 120000000, calls: 40, success: 38, failure: 2, days: WEEK_DAYS },
@@ -1177,58 +1223,61 @@ test('modal: details rows drive the chart emphasis in reverse day order without 
   const Modal = createModalComponent({ ...deps, chart: chartSpy })
   openStore.toggle()
   const tree = Modal()
-  const detailsBtn = findTag(tree, 'button').find((node) => node.props['aria-controls'] === 'dtt-details-table')
-  detailsBtn.props.onClick()
-  const expandedTree = Modal()
-  const rows = findTag(expandedTree, 'tbody')[0].children
+  const detailsBtn = findTag(tree, 'button').find((node) => node.props['aria-controls'] === 'dtt-week-body')
+  assert.ok(detailsBtn, 'the view switch controls the week body')
   const tooltipOf = (current) => findTag(current, 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
-  const rowsSnapshot = (current) => findTag(current, 'tbody')[0].children.map((row) => ({
-    key: row.props.key,
-    className: row.props.className,
-    staticProps: Object.fromEntries(Object.entries(row.props).filter(([, value]) => typeof value !== 'function')),
-  }))
-  assert.equal(rows.length, 7)
-  assert.equal(tooltipOf(expandedTree).props.className, 'dtt-tooltip')
-
-  // today row (first displayed) → days index 6; tooltip stays hidden and
-  // no pointer position is written
-  highlightTargets.length = 0
-  rows[0].props.onPointerEnter()
-  assert.deepEqual(highlightTargets, [[7, 6]])
-  const afterToday = Modal()
-  const hiddenTip = tooltipOf(afterToday)
-  assert.equal(hiddenTip.props.className, 'dtt-tooltip')
-  assert.deepEqual(hiddenTip.props.style, { left: '0px', top: '0px' })
-  rows[0].props.onPointerLeave()
-  assert.deepEqual(highlightTargets.at(-1), [7, null])
-
-  // oldest row (last displayed) → days index 0; switching rows retargets
-  // through the same helper, and leaving clears the emphasis
-  rows[6].props.onPointerEnter()
-  assert.deepEqual(highlightTargets.at(-1), [7, 0])
-  rows[6].props.onPointerLeave()
-  assert.deepEqual(highlightTargets.at(-1), [7, null])
-
-  // chart hover index takes priority over a hovered row; chart leave falls
-  // back to the still-hovered row, and row leave finally clears
-  const chartBlock = findTag(afterToday, 'div').find((node) => node.props.className === 'dtt-chart')
   const target = { clientWidth: 320, clientHeight: 180 }
   const slotCenterOf = (index) => 52 + ((320 - 52 - 52) / 7) * (index + 0.5)
+
+  // chart view first: hovering the chart still drives its own emphasis
+  const chartBlock = findTag(tree, 'div').find((node) => node.props.className === 'dtt-chart')
   chartBlock.props.onPointerMove({ offsetX: slotCenterOf(2), currentTarget: target })
   assert.deepEqual(highlightTargets.at(-1), [7, 2])
-  rows[1].props.onPointerEnter() // 12-14 → days index 5
-  assert.deepEqual(highlightTargets.at(-1), [7, 2])
-  chartBlock.props.onPointerLeave()
-  assert.deepEqual(highlightTargets.at(-1), [7, 5])
-  rows[1].props.onPointerLeave()
-  assert.deepEqual(highlightTargets.at(-1), [7, null])
+  const hoveredChart = Modal()
+  assert.match(tooltipOf(hoveredChart).props.className, /dtt-tooltip-visible/)
 
-  // chart pointermove must not add row classes or otherwise change rows
-  const beforeChartMove = rowsSnapshot(Modal())
-  chartBlock.props.onPointerMove({ offsetX: slotCenterOf(3), currentTarget: target })
-  const afterChartMove = rowsSnapshot(Modal())
-  assert.deepEqual(afterChartMove, beforeChartMove)
-  assert.equal(afterChartMove.some((row) => /hover/.test(row.className || '')), false)
+  // switching to details hides the chart view (legend + chart + tooltip)
+  // and drops the chart hover/tooltip state
+  detailsBtn.props.onClick()
+  const detailsTree = Modal()
+  const weekBody = findTag(detailsTree, 'div').find((node) => node.props.id === 'dtt-week-body')
+  const chartView = weekBody.children[0]
+  assert.equal(chartView.props.hidden, true)
+  assert.ok(findTag(chartView, 'div').find((node) => node.props.className === 'dtt-legend'))
+  assert.equal(findTag(chartView, 'canvas').length, 1)
+  const detailsCard = weekBody.children[1]
+  assert.equal(detailsCard.props.className, 'dtt-details-card')
+  const clearTip = tooltipOf(detailsTree)
+  assert.equal(clearTip.props.className, 'dtt-tooltip')
+  assert.deepEqual(clearTip.children, [])
+
+  // rows are read-only cells with no pointer handlers driving the chart
+  const rows = findTag(detailsTree, 'tbody')[0].children
+  assert.equal(rows.length, 7)
+  for (const row of rows) {
+    assert.equal(row.props.onPointerEnter, undefined)
+    assert.equal(row.props.onPointerLeave, undefined)
+    assert.equal(row.props.onClick, undefined)
+    assert.equal(row.props.role, undefined)
+  }
+  const targetCallsAfterSwitch = highlightTargets.length
+  assert.equal(highlightTargets.at(-1).length, 2)
+
+  // switching back shows the chart again; table disappears and chart hover
+  // works normally with no row-based fallback
+  const backBtn = findTag(detailsTree, 'button').find((node) => node.props['aria-controls'] === 'dtt-week-body')
+  assert.equal(backBtn.children[0].children[0], '返回图表')
+  backBtn.props.onClick()
+  const backTree = Modal()
+  const backBody = findTag(backTree, 'div').find((node) => node.props.id === 'dtt-week-body')
+  assert.equal(backBody.children[0].props.hidden, false)
+  assert.equal(findTag(backTree, 'table').length, 0)
+  assert.equal(findTag(backTree, 'button').find((node) => node.props['aria-controls'] === 'dtt-week-body').children[0].children[0], '查看明细')
+  const backChart = findTag(backTree, 'div').find((node) => node.props.className === 'dtt-chart')
+  backChart.props.onPointerMove({ offsetX: slotCenterOf(4), currentTarget: target })
+  assert.deepEqual(highlightTargets.at(-1), [7, 4])
+  assert.ok(highlightTargets.length > targetCallsAfterSwitch)
+  assert.match(tooltipOf(Modal()).props.className, /dtt-tooltip-visible/)
 })
 
 test('modal: hover animation frames reuse cached colors and repaint only the chart canvas', async () => {
@@ -1257,10 +1306,12 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
   }
   const deps = modalDeps(store, openStore)
   const drawOptions = []
+  const drawGeometries = []
   const chartSpy = {
     ...deps.chart,
     drawChart(ctx, geometry, days, options) {
       drawOptions.push(options)
+      drawGeometries.push(geometry)
       return deps.chart.drawChart(ctx, geometry, days, options)
     },
   }
@@ -1288,13 +1339,13 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     textAlign: '',
   })
   function fakeCanvas(clientWidth, clientHeight) {
-    const state = { widthSets: 0, heightSets: 0, clearRects: 0 }
+    const state = { clientWidth, clientHeight, widthSets: 0, heightSets: 0, clearRects: 0 }
     const ctx = makeContext(state)
     let width = 0
     let height = 0
     const canvas = {
-      clientWidth,
-      clientHeight,
+      get clientWidth() { return state.clientWidth },
+      get clientHeight() { return state.clientHeight },
       state,
       getContext: () => ctx,
       addEventListener: () => {},
@@ -1357,12 +1408,14 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
 
   const counts = { getComputedStyle: 0 }
   const mutationCallbacks = []
+  const resizeCallbacks = []
   class FakeMutationObserver {
     constructor(callback) { this.callback = callback; mutationCallbacks.push(callback) }
     observe() {}
     disconnect() {}
   }
   class FakeResizeObserver {
+    constructor(callback) { this.callback = callback; resizeCallbacks.push(callback) }
     observe() {}
     disconnect() {}
   }
@@ -1399,8 +1452,24 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
   }
   globalThis.cancelAnimationFrame = (id) => { rafCallbacks.delete(id) }
   try {
+    const effectDeps = []
+    const runRenderEffects = (rendered, first = false) => {
+      rendered.effects.forEach((effect, index) => {
+        if (effect.deps === undefined) {
+          effect.fn()
+          return
+        }
+        const previous = effectDeps[index]
+        const changed = first || !previous || effect.deps.length !== previous.length
+          || effect.deps.some((value, slot) => !Object.is(value, previous[slot]))
+        if (!changed) return
+        effect.fn()
+        effectDeps[index] = effect.deps
+      })
+    }
     const initial = render()
-    for (const effect of initial.effects) effect.fn()
+    runRenderEffects(initial, true)
+    assert.equal(resizeCallbacks.length, 1, 'one resize observer watches the mounted canvases')
     const chartBlockNode = findTag(initial.tree, 'div').find((node) => node.props.className === 'dtt-chart')
     assert.ok(chartBlockNode, 'the chart pointer surface exists')
 
@@ -1412,7 +1481,7 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     chartCanvas.state.widthSets = 0
     chartCanvas.state.heightSets = 0
 
-    const slotCenterOf = (index) => 52 + ((560 - 52 - 52) / 7) * (index + 0.5)
+    const slotCenterOf = (index, width = 560) => 52 + ((width - 52 - 52) / 7) * (index + 0.5)
     chartBlockNode.props.onPointerMove({
       offsetX: slotCenterOf(2),
       offsetY: 120,
@@ -1454,45 +1523,85 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     assert.equal(layoutReads.dialogRect, 0, 'same-slot moves must not re-read the dialog rect')
     assert.equal(chartCanvas.state.clearRects, chartPaintsBeforeMove, 'same-slot moves must not repaint')
 
-    // A hovered details row drives the same chart-only emphasis path: the
-    // drawChart options carry the row's day weights/band, while the gauge
-    // and theme probes stay untouched. Reduced motion completes the fade
-    // synchronously so the exact target weights/band are observable.
-    globalThis.matchMedia = () => ({ matches: true })
-    chartBlockNode.props.onPointerLeave() // reset the previous chart hover
-    const detailsBtn = findTag(initial.tree, 'button').find((node) => node.props['aria-controls'] === 'dtt-details-table')
+    // Entering the details view while a hover animation is in flight clears
+    // the hover/tooltip state, stops the animation and leaves the mounted
+    // canvas alone while it is hidden (display:none → client size 0).
+    const detailsBtn = findTag(initial.tree, 'button').find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    assert.ok(detailsBtn, 'the view switch controls the week body')
+    assert.ok(rafCallbacks.size >= 1, 'the hover animation is still scheduled before switching')
+    const chartPaintsBeforeDetails = chartCanvas.state.clearRects
+    const drawCountBeforeDetails = drawOptions.length
+    const widthSetsBeforeDetails = chartCanvas.state.widthSets
     detailsBtn.props.onClick()
+    assert.equal(rafCallbacks.size, 0, 'entering details stops any in-flight hover animation')
+    chartCanvas.state.clientWidth = 0
+    chartCanvas.state.clientHeight = 0
     const expanded = render()
+    runRenderEffects(expanded)
+    assert.equal(chartCanvas.state.clearRects, chartPaintsBeforeDetails, 'hidden details view must not repaint the chart')
+    assert.equal(drawOptions.length, drawCountBeforeDetails, 'hidden details view must not draw the chart')
+    assert.equal(chartCanvas.state.widthSets, widthSetsBeforeDetails, 'hidden details view must not resize the backing store')
+    const detailsWeekBody = findTag(expanded.tree, 'div').find((node) => node.props.id === 'dtt-week-body')
+    const detailsChartView = detailsWeekBody.children[0]
+    assert.equal(detailsChartView.props.hidden, true)
+    assert.ok(findTag(detailsChartView, 'div').find((node) => node.props.className === 'dtt-legend'))
     const rows = findTag(expanded.tree, 'tbody')[0].children
     assert.equal(rows.length, 7)
-    counts.getComputedStyle = 0
-    gaugeCanvas.state.clearRects = 0
-    chartCanvas.state.clearRects = 0
-    drawOptions.length = 0
-    rows[0].props.onPointerEnter() // today → days index 6
-    assert.equal(counts.getComputedStyle, 0, 'row hover reuses cached theme colors')
-    assert.equal(gaugeCanvas.state.clearRects, 0, 'row hover must not repaint the gauge')
-    assert.equal(chartCanvas.state.clearRects, 1, 'row hover repaints only the chart canvas')
-    assert.deepEqual(drawOptions.at(-1).hoverWeights, [0, 0, 0, 0, 0, 0, 1])
-    assert.deepEqual(drawOptions.at(-1).hoverBand, { visible: true, position: 6 })
-    const rowHoverTree = render().tree
-    const rowHoverTip = findTag(rowHoverTree, 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
-    assert.equal(rowHoverTip.props.className, 'dtt-tooltip', 'row hover must keep the tooltip hidden')
-    rows[0].props.onPointerLeave()
-    assert.equal(gaugeCanvas.state.clearRects, 0)
-    assert.equal(chartCanvas.state.clearRects, 2)
-    assert.deepEqual(drawOptions.at(-1).hoverWeights, [0, 0, 0, 0, 0, 0, 0])
-    assert.deepEqual(drawOptions.at(-1).hoverBand, { visible: false, position: 6 })
-    rows[6].props.onPointerEnter() // oldest → days index 0
-    assert.deepEqual(drawOptions.at(-1).hoverWeights, [1, 0, 0, 0, 0, 0, 0])
-    assert.deepEqual(drawOptions.at(-1).hoverBand, { visible: true, position: 0 })
-    // collapsing while a row is hovered clears the row index/highlight too
-    const collapsedBtn = findTag(rowHoverTree, 'button').find((node) => node.props['aria-controls'] === 'dtt-details-table')
-    collapsedBtn.props.onClick()
-    assert.equal(gaugeCanvas.state.clearRects, 0, 'collapse cleanup stays on the chart-only path')
-    assert.equal(chartCanvas.state.clearRects, 4)
-    assert.deepEqual(drawOptions.at(-1).hoverWeights, [0, 0, 0, 0, 0, 0, 0])
+    for (const row of rows) {
+      assert.equal(row.props.onPointerEnter, undefined)
+      assert.equal(row.props.onPointerLeave, undefined)
+    }
+    const detailsTip = findTag(expanded.tree, 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
+    assert.equal(detailsTip.props.className, 'dtt-tooltip')
+    assert.deepEqual(detailsTip.children, [], 'entering details clears the lingering tooltip content')
+
+    // A hidden ResizeObserver tick (size 0) must not poison the cached
+    // width/height with the fallback 320px nor draw the hidden chart.
+    resizeCallbacks[0]()
+    assert.equal(chartCanvas.state.clearRects, chartPaintsBeforeDetails, 'hidden resize must skip the chart')
+    assert.equal(drawOptions.length, drawCountBeforeDetails, 'hidden resize must not draw the chart')
+
+    // Returning to the chart re-measures the now-visible canvas instead of
+    // reusing a stale/default width, and clears the hover emphasis.
+    chartCanvas.state.clientWidth = 600
+    chartCanvas.state.clientHeight = 180
+    const returnBtn = findTag(expanded.tree, 'button').find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    returnBtn.props.onClick()
+    const returned = render()
+    runRenderEffects(returned)
+    assert.equal(drawGeometries.at(-1).width, 600, 'returning to the chart measures its live width')
+    assert.equal(drawGeometries.at(-1).height, 180)
+    assert.equal(chartCanvas.state.clearRects, chartPaintsBeforeDetails + 1)
+    assert.equal(chartCanvas.state.widthSets, 1, 'the canvas backing store follows the remeasured width')
+    const returnedWeekBody = findTag(returned.tree, 'div').find((node) => node.props.id === 'dtt-week-body')
+    assert.equal(returnedWeekBody.children[0].props.hidden, false)
+    assert.equal(findTag(returned.tree, 'table').length, 0)
+    assert.equal(drawOptions.at(-1).hoverWeights.every((weight) => weight === 0), true, 'returning shows no stale emphasis')
     assert.deepEqual(drawOptions.at(-1).hoverBand, { visible: false, position: 0 })
+
+    // The original ResizeObserver still observes the mounted canvas: later
+    // resizes redraw at the new width.
+    chartCanvas.state.clientWidth = 520
+    const paintsBeforeResize = chartCanvas.state.clearRects
+    resizeCallbacks[0]()
+    assert.equal(drawGeometries.at(-1).width, 520, 'the canvas keeps following later resizes')
+    assert.equal(chartCanvas.state.clearRects, paintsBeforeResize + 1)
+
+    // Hover works normally again after returning, with reduced motion
+    // completing the emphasis synchronously for exact assertions.
+    globalThis.matchMedia = () => ({ matches: true })
+    const returnedChartNode = findTag(returned.tree, 'div').find((node) => node.props.className === 'dtt-chart')
+    returnedChartNode.props.onPointerMove({
+      offsetX: slotCenterOf(4, 520),
+      offsetY: 120,
+      currentTarget: { clientWidth: 520, clientHeight: 180 },
+    })
+    assert.deepEqual(drawOptions.at(-1).hoverWeights, [0, 0, 0, 0, 1, 0, 0])
+    assert.deepEqual(drawOptions.at(-1).hoverBand, { visible: true, position: 4 })
+    const hoveredBack = render()
+    runRenderEffects(hoveredBack)
+    const hoveredBackTip = findTag(hoveredBack.tree, 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
+    assert.match(hoveredBackTip.props.className, /dtt-tooltip-visible/)
     if (savedMatchMedia === undefined) delete globalThis.matchMedia
     else globalThis.matchMedia = savedMatchMedia
 
@@ -1560,7 +1669,7 @@ test('modal: stale note rides ready data; Esc closes and cleanup resets transien
   }
   try {
     openStore.close()
-    // expand details + hover first: cleanup on close must reset both
+    // switch to details + hover first: cleanup on close must reset both
     const freshOpenStore = makeOpenStore()
     const freshDeps = modalDeps(await createReadyStoreWithDays(), freshOpenStore)
     const targetCalls = []
@@ -1574,17 +1683,22 @@ test('modal: stale note rides ready data; Esc closes and cleanup resets transien
     const freshModal = createModalComponent({ ...freshDeps, chart: freshChartSpy })
     freshOpenStore.toggle()
     const freshTree = freshModal()
-    const detailsBtn = freshTree.children[0].children[3].children[0].children[1]
-    detailsBtn.props.onClick()
-    const expandedFresh = freshModal()
-    assert.equal(expandedFresh.children[0].children[4].props.className.includes('dtt-details-closed'), false)
-    // hover a details row so cleanup has a table row index to reset too
-    const freshRows = findTag(expandedFresh, 'tbody')[0].children
-    freshRows[0].props.onPointerEnter()
-    assert.deepEqual(targetCalls.at(-1), [7, 6])
     const chartBlock = findTag(freshTree, 'div').find((node) => node.props.className === 'dtt-chart')
     chartBlock.props.onPointerMove({ offsetX: 200, currentTarget: { clientWidth: 320, clientHeight: 180 } })
     assert.match(findTag(freshModal(), 'div').find((node) => String(node.props.className).includes('dtt-tooltip')).props.className, /dtt-tooltip-visible/)
+    const detailsBtn = freshTree.children[0].children[3].children[0].children[1]
+    detailsBtn.props.onClick()
+    const expandedFresh = freshModal()
+    const expandedDialog = expandedFresh.children[0]
+    assert.equal(expandedDialog.children.length, 5)
+    const expandedWeekBody = expandedDialog.children[3].children[1]
+    assert.equal(expandedWeekBody.props.id, 'dtt-week-body')
+    assert.equal(expandedWeekBody.children[0].props.hidden, true)
+    assert.equal(findTag(expandedWeekBody, 'table').length, 1)
+    // entering details cleared the chart hover before cleanup
+    const expandedTip = findTag(expandedFresh, 'div').find((node) => node.props.className === 'dtt-tooltip')
+    assert.equal(expandedTip.props.className, 'dtt-tooltip')
+    assert.deepEqual(expandedTip.children, [])
     // run the lifecycle effect and its cleanup: details + hover reset for the next open
     harness.effects.length = 0
     freshModal()
@@ -1595,19 +1709,23 @@ test('modal: stale note rides ready data; Esc closes and cleanup resets transien
       if (cleanup) cleanup()
     }
     const reopened = freshModal()
-    const reopenedDetails = findTag(reopened, 'div').find((node) => node.props.id === 'dtt-details-table')
-    assert.match(reopenedDetails.props.className, /dtt-details-closed/)
+    const reopenedWeekBody = findTag(reopened, 'div').find((node) => node.props.id === 'dtt-week-body')
+    assert.equal(reopenedWeekBody.children[0].props.hidden, false)
+    assert.equal(findTag(reopened, 'table').length, 0)
+    const reopenedBtn = findTag(reopened, 'button').find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    assert.equal(reopenedBtn.props['aria-expanded'], false)
+    assert.equal(reopenedBtn.children[0].children[0], '查看明细')
     // the tooltip stays mounted (ready for the next fade-in) but hidden,
     // and the closure state is reset: no visible class, no stale content
     const reopenedTip = findTag(reopened, 'div').find((node) => node.props.className === 'dtt-tooltip')
     assert.ok(reopenedTip, 'the tooltip stays mounted for the next fade-in')
     assert.equal(reopenedTip.props.className, 'dtt-tooltip')
     assert.deepEqual(reopenedTip.children, [])
-    // the table row index was reset too: chart leave falls back to no
-    // highlight instead of resurrecting the row hovered before close
+    // chart hover still works after the cleanup, and leaving clears it
     const reopenedChart = findTag(reopened, 'div').find((node) => node.props.className === 'dtt-chart')
     targetCalls.length = 0
     reopenedChart.props.onPointerMove({ offsetX: 200, currentTarget: { clientWidth: 320, clientHeight: 180 } })
+    assert.ok(targetCalls.some(([count, index]) => count === 7 && typeof index === 'number'))
     reopenedChart.props.onPointerLeave()
     assert.deepEqual(targetCalls.at(-1), [7, null])
     // after cleanup the keydown listener is gone: no throw, state unchanged
