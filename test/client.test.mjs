@@ -732,15 +732,15 @@ test('modal: closed renders nothing; open renders the full dashboard (today + 7 
   assert.match(tree.props.className, /dtt-overlay/)
 
   // effect discipline: the lifecycle effect rides [open] only, the redraw
-  // effect rides [open, snapshot, hoverIndex, expanded] — every snapshot
-  // refresh repaints the canvases even when the success rate is unchanged
+  // effect rides [open, snapshot, expanded] — every snapshot refresh
+  // repaints the canvases even when the success rate is unchanged, and
+  // hover changes stay on the chart-only animation path (no full redraw)
   const withDeps = harness.effects.filter((entry) => entry.deps !== undefined)
-  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [1, 4])
+  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [1, 3])
   assert.equal(withDeps[0].deps[0], true) // open
   assert.equal(withDeps[1].deps[0], true) // open
   assert.equal(withDeps[1].deps[1], store.getSnapshot()) // the snapshot itself
-  assert.equal(withDeps[1].deps[2], null) // hover index
-  assert.equal(withDeps[1].deps[3], false) // details expanded
+  assert.equal(withDeps[1].deps[2], false) // details expanded
   const withoutDeps = harness.effects.filter((entry) => entry.deps === undefined)
   assert.equal(withoutDeps.length, 1) // only the drawRef sync effect runs every render
 
@@ -1104,6 +1104,240 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   assert.equal(fading.node.props.className, 'dtt-tooltip')
   assert.match(fading.text, /12-12/) // the last hovered day's content lingers
   assert.deepEqual(fading.node.props.style, { left: '162px', top: '53px' }) // position kept
+})
+
+test('modal: hover animation frames reuse cached colors and repaint only the chart canvas', async () => {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 120000000, calls: 40, success: 38, failure: 2, days: WEEK_DAYS },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+
+  // A tiny stateful React stand-in: stable refs across renders and effects
+  // that the test runs explicitly once the tree's refs are bound.
+  let hookCursor = 0
+  const refSlots = []
+  const pendingEffects = []
+  const statefulReact = {
+    createElement: harness.react.createElement,
+    useSyncExternalStore: harness.react.useSyncExternalStore,
+    useRef(value) {
+      const slot = hookCursor
+      hookCursor += 1
+      if (!refSlots[slot]) refSlots[slot] = { current: value }
+      return refSlots[slot]
+    },
+    useEffect(fn, deps) { pendingEffects.push({ fn, deps }) },
+  }
+  const Modal = createModalComponent({ ...modalDeps(store, openStore), React: statefulReact })
+  openStore.toggle()
+
+  const makeContext = (state) => ({
+    clearRect() { state.clearRects += 1 },
+    fillRect() {},
+    fillText() {},
+    arc() {},
+    fill() {},
+    stroke() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    setTransform() {},
+    set globalAlpha(value) { this._globalAlpha = value },
+    get globalAlpha() { return this._globalAlpha },
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineCap: '',
+    font: '',
+    textAlign: '',
+  })
+  function fakeCanvas(clientWidth, clientHeight) {
+    const state = { widthSets: 0, heightSets: 0, clearRects: 0 }
+    const ctx = makeContext(state)
+    let width = 0
+    let height = 0
+    const canvas = {
+      clientWidth,
+      clientHeight,
+      state,
+      getContext: () => ctx,
+      addEventListener: () => {},
+    }
+    Object.defineProperty(canvas, 'width', {
+      get: () => width,
+      set: (value) => { width = value; state.widthSets += 1 },
+    })
+    Object.defineProperty(canvas, 'height', {
+      get: () => height,
+      set: (value) => { height = value; state.heightSets += 1 },
+    })
+    return canvas
+  }
+  const gaugeCanvas = fakeCanvas(120, 120)
+  const chartCanvas = fakeCanvas(560, 180)
+  let tooltipSizeReads = 0
+  const tooltip = { style: {} }
+  Object.defineProperty(tooltip, 'offsetWidth', {
+    get: () => { tooltipSizeReads += 1; return 150 },
+  })
+  Object.defineProperty(tooltip, 'offsetHeight', {
+    get: () => { tooltipSizeReads += 1; return 110 },
+  })
+  const layoutReads = { chartRect: 0, dialogRect: 0 }
+  const chartBlock = {
+    clientWidth: 560,
+    clientHeight: 180,
+    getBoundingClientRect: () => { layoutReads.chartRect += 1; return { top: 200 } },
+  }
+  const dialog = {
+    clientTop: 0,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    contains: () => true,
+    focus: () => {},
+    getBoundingClientRect: () => { layoutReads.dialogRect += 1; return { top: 50 } },
+  }
+
+  function bindRefs(node) {
+    if (!node || typeof node !== 'object') return
+    const ref = node.props && node.props.ref
+    const className = node.props && typeof node.props.className === 'string' ? node.props.className : ''
+    if (ref) {
+      if (node.tag === 'canvas' && className.includes('dtt-gauge-canvas')) ref.current = gaugeCanvas
+      else if (node.tag === 'canvas' && className.includes('dtt-chart-canvas')) ref.current = chartCanvas
+      else if (className.includes('dtt-tooltip')) ref.current = tooltip
+      else if (className === 'dtt-chart') ref.current = chartBlock
+      else if (className.includes('dtt-dialog')) ref.current = dialog
+    }
+    for (const child of node.children || []) bindRefs(child)
+  }
+  const render = () => {
+    hookCursor = 0
+    pendingEffects.length = 0
+    const tree = Modal()
+    bindRefs(tree)
+    return { tree, effects: pendingEffects.splice(0) }
+  }
+
+  const counts = { getComputedStyle: 0 }
+  const mutationCallbacks = []
+  class FakeMutationObserver {
+    constructor(callback) { this.callback = callback; mutationCallbacks.push(callback) }
+    observe() {}
+    disconnect() {}
+  }
+  class FakeResizeObserver {
+    observe() {}
+    disconnect() {}
+  }
+  const savedDocument = globalThis.document
+  const savedMutationObserver = globalThis.MutationObserver
+  const savedResizeObserver = globalThis.ResizeObserver
+  const savedRaf = globalThis.requestAnimationFrame
+  const savedCancelRaf = globalThis.cancelAnimationFrame
+  globalThis.MutationObserver = FakeMutationObserver
+  globalThis.ResizeObserver = FakeResizeObserver
+  globalThis.document = {
+    createElement: () => ({ style: {} }),
+    body: { appendChild: () => {}, removeChild: () => {} },
+    documentElement: {},
+    defaultView: {
+      devicePixelRatio: 1,
+      getComputedStyle: () => {
+        counts.getComputedStyle += 1
+        return { getPropertyValue: () => '#123456' }
+      },
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  }
+  const rafCallbacks = new Map()
+  let nextRafId = 0
+  globalThis.requestAnimationFrame = (callback) => {
+    nextRafId += 1
+    rafCallbacks.set(nextRafId, callback)
+    return nextRafId
+  }
+  globalThis.cancelAnimationFrame = (id) => { rafCallbacks.delete(id) }
+  try {
+    const initial = render()
+    for (const effect of initial.effects) effect.fn()
+    const chartBlockNode = findTag(initial.tree, 'div').find((node) => node.props.className === 'dtt-chart')
+    assert.ok(chartBlockNode, 'the chart pointer surface exists')
+
+    // Reset the counters after the initial open paint; the next paints are
+    // the hover animation frames under test.
+    counts.getComputedStyle = 0
+    gaugeCanvas.state.clearRects = 0
+    chartCanvas.state.clearRects = 0
+    chartCanvas.state.widthSets = 0
+    chartCanvas.state.heightSets = 0
+
+    const slotCenterOf = (index) => 52 + ((560 - 52 - 52) / 7) * (index + 0.5)
+    chartBlockNode.props.onPointerMove({
+      offsetX: slotCenterOf(2),
+      offsetY: 120,
+      currentTarget: { clientWidth: 560, clientHeight: 180 },
+    })
+    assert.ok(rafCallbacks.size >= 1, 'the hover animation scheduled a frame')
+    let frames = 0
+    for (let index = 0; index < 5; index += 1) {
+      const callbacks = [...rafCallbacks.values()]
+      rafCallbacks.clear()
+      for (const callback of callbacks) {
+        callback(performance.now())
+        frames += 1
+      }
+    }
+    assert.equal(frames, 5)
+    assert.equal(counts.getComputedStyle, 0, 'hover frames must reuse cached theme colors')
+    assert.equal(gaugeCanvas.state.clearRects, 0, 'hover frames must not repaint the gauge')
+    assert.equal(chartCanvas.state.clearRects, 5, 'the chart still repaints each animation frame')
+    assert.equal(chartCanvas.state.widthSets, 0, 'an unchanged canvas must keep its backing store')
+    assert.equal(chartCanvas.state.heightSets, 0, 'an unchanged canvas must keep its backing store')
+
+    // Moving inside one slot follows the pointer using the cached tooltip
+    // box and floor: no offsetWidth or getBoundingClientRect reads per event,
+    // and no extra full redraw.
+    tooltipSizeReads = 0
+    layoutReads.chartRect = 0
+    layoutReads.dialogRect = 0
+    const chartPaintsBeforeMove = chartCanvas.state.clearRects
+    for (let index = 0; index < 10; index += 1) {
+      chartBlockNode.props.onPointerMove({
+        offsetX: slotCenterOf(2) + index * 0.5,
+        offsetY: 120,
+        currentTarget: { clientWidth: 560, clientHeight: 180 },
+      })
+    }
+    assert.equal(tooltipSizeReads, 0, 'same-slot moves must reuse the cached tooltip size')
+    assert.equal(layoutReads.chartRect, 0, 'same-slot moves must not re-read the chart rect')
+    assert.equal(layoutReads.dialogRect, 0, 'same-slot moves must not re-read the dialog rect')
+    assert.equal(chartCanvas.state.clearRects, chartPaintsBeforeMove, 'same-slot moves must not repaint')
+
+    // A theme change invalidates the cached colors and repaints both
+    // canvases, but a one-off color read must not reallocate them either.
+    counts.getComputedStyle = 0
+    gaugeCanvas.state.clearRects = 0
+    chartCanvas.state.clearRects = 0
+    chartCanvas.state.widthSets = 0
+    assert.equal(mutationCallbacks.length, 1)
+    mutationCallbacks[0]()
+    assert.equal(counts.getComputedStyle, 1, 'a theme change reads the tokens once')
+    assert.equal(gaugeCanvas.state.clearRects, 1, 'the gauge repaints on a theme change')
+    assert.equal(chartCanvas.state.clearRects, 1, 'the chart repaints on a theme change')
+    assert.equal(chartCanvas.state.widthSets, 0, 'a repaint without resize keeps the backing store')
+  } finally {
+    globalThis.document = savedDocument
+    globalThis.MutationObserver = savedMutationObserver
+    globalThis.ResizeObserver = savedResizeObserver
+    globalThis.requestAnimationFrame = savedRaf
+    globalThis.cancelAnimationFrame = savedCancelRaf
+  }
 })
 
 test('modal: stale note rides ready data; Esc closes and cleanup resets transient state', async () => {

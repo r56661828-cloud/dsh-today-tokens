@@ -97,10 +97,13 @@ window.__ModuleLoader__.load({
      * changes) come back the same way.
      * @param deps - `dialog` (the dialog element), `canvases` (the canvases
      *   to resize-observe; a single legacy `canvas` also works), `draw`
-     *   (redraw callback), `onEscape` (close request), `doc` (document).
+     *   (redraw callback; receives `true` when the layout must be
+     *   re-measured), `onThemeChange` (optional theme-change callback,
+     *   defaults to `draw`), `onScroll` (optional scroll callback),
+     *   `onEscape` (close request), `doc` (document).
      * @returns a cleanup function.
      */
-    function wireDialogLifecycle({ dialog, canvases, canvas, draw, onEscape, doc }) {
+    function wireDialogLifecycle({ dialog, canvases, canvas, draw, onThemeChange, onScroll, onEscape, doc }) {
       if (!doc || typeof doc.addEventListener !== 'function') return () => {}
 
       const focusables = () => {
@@ -150,15 +153,21 @@ window.__ModuleLoader__.load({
       else if (dialog && typeof dialog.focus === 'function') dialog.focus()
 
       // the open redraw: one synchronous paint, observers keep it fresh
-      if (typeof draw === 'function') draw()
+      if (typeof draw === 'function') draw(true)
 
       const cleanups = [() => doc.removeEventListener('keydown', onKeyDown, true)]
+      if (typeof onScroll === 'function' && typeof doc.addEventListener === 'function') {
+        const onDocumentScroll = () => onScroll()
+        doc.addEventListener('scroll', onDocumentScroll, true)
+        cleanups.push(() => doc.removeEventListener('scroll', onDocumentScroll, true))
+      }
 
       // redraws: every canvas resizes independently and theme changes
-      // recolor both, when the browser has the observers
+      // recolor both, when the browser has the observers. Theme changes can
+      // rebuild the caller's color cache before the repaint.
       const watchList = [...(Array.isArray(canvases) ? canvases : []), ...(canvas ? [canvas] : [])]
       if (typeof ResizeObserver === 'function') {
-        const resize = new ResizeObserver(() => draw())
+        const resize = new ResizeObserver(() => draw(true))
         for (const watch of watchList) {
           if (watch && typeof watch.addEventListener === 'function') resize.observe(watch)
         }
@@ -169,7 +178,10 @@ window.__ModuleLoader__.load({
         })
       }
       if (typeof MutationObserver === 'function' && doc.documentElement) {
-        const themeWatch = new MutationObserver(() => draw())
+        const repaintTheme = typeof onThemeChange === 'function' ? onThemeChange : draw
+        const themeWatch = new MutationObserver(() => {
+          if (typeof repaintTheme === 'function') repaintTheme()
+        })
         themeWatch.observe(doc.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
         if (doc.body) themeWatch.observe(doc.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
         cleanups.push(() => {
@@ -554,6 +566,24 @@ window.__ModuleLoader__.load({
       // the visible dialog top), kept outside React so 60 Hz pointer moves
       // never re-render the whole dialog; cleared on leave and on close.
       const pointerState = { x: null, y: null, width: null, height: null, minTop: null }
+      // Resolved theme colors are expensive to read (a hidden probe plus
+      // computed-style lookup can cost tens of milliseconds in the host), so
+      // they are read once per open/theme change rather than on every hover
+      // animation frame. Invalidated by the theme observer and on close.
+      const colorCache = { ready: false, gauge: null, chart: null }
+      const resolveColors = (doc) => {
+        if (!colorCache.ready) {
+          const resolved = themeColors(doc, gauge, chart)
+          colorCache.gauge = resolved.gauge
+          colorCache.chart = resolved.chart
+          colorCache.ready = true
+        }
+        return colorCache
+      }
+      // The tooltip's last measured box. Re-measured after content changes
+      // commit, never on every pointer move: offsetWidth/offsetHeight reads
+      // force layout and are the main per-move cost once colors are cached.
+      const tooltipMetrics = { width: TOOLTIP_FALLBACK_WIDTH, height: TOOLTIP_FALLBACK_HEIGHT }
       // The last hovered day's data: the tooltip stays mounted so the CSS
       // transition can fade it in/out; after the pointer leaves the card
       // keeps this content and only drops its visible class.
@@ -610,9 +640,11 @@ window.__ModuleLoader__.load({
         const gaugeCanvasRef = R.useRef(null)
         const chartCanvasRef = R.useRef(null)
         const chartWidthRef = R.useRef(null)
+        const chartHeightRef = R.useRef(null)
         const tooltipRef = R.useRef(null)
         const chartBlockRef = R.useRef(null)
         const drawRef = R.useRef(null)
+        const drawChartRef = R.useRef(null)
         const daysRef = R.useRef([])
         const titleId = 'dtt-modal-title'
 
@@ -653,12 +685,15 @@ window.__ModuleLoader__.load({
           if (!canvas || !canvas.getContext) return
           const doc = typeof document !== 'undefined' ? document : null
           if (!doc) return
-          const colors = themeColors(doc, gauge, chart).gauge
+          const colors = resolveColors(doc).gauge
           const ratio = (typeof canvas.clientWidth === 'number' && canvas.clientWidth > 0 ? canvas.clientWidth : GAUGE_SIZE) / GAUGE_SIZE
           const size = GAUGE_SIZE * (Number.isFinite(ratio) && ratio > 0 ? ratio : 1)
           const dpr = doc.defaultView && Number.isFinite(doc.defaultView.devicePixelRatio) ? doc.defaultView.devicePixelRatio : 1
-          canvas.width = size * dpr
-          canvas.height = size * dpr
+          // Reassigning width/height reallocates the backing store; only do
+          // it when the pixel size actually changed (e.g. resize/DPR move).
+          const pixelSize = Math.max(1, Math.round(size * dpr))
+          if (canvas.width !== pixelSize) canvas.width = pixelSize
+          if (canvas.height !== pixelSize) canvas.height = pixelSize
           const ctx = canvas.getContext('2d')
           if (!ctx) return
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -670,17 +705,27 @@ window.__ModuleLoader__.load({
           if (!canvas || !canvas.getContext) return
           const doc = typeof document !== 'undefined' ? document : null
           if (!doc || !chart) return
-          const width = typeof canvas.clientWidth === 'number' && canvas.clientWidth > 0 ? canvas.clientWidth : CHART_DEFAULT_WIDTH
-          const height = typeof canvas.clientHeight === 'number' && canvas.clientHeight > 0 ? canvas.clientHeight : CHART_HEIGHT
+          // Layout is measured on open/resize, then reused by hover frames.
+          const cachedWidth = chartWidthRef.current
+          const cachedHeight = chartHeightRef.current
+          const width = typeof cachedWidth === 'number' && cachedWidth > 0
+            ? cachedWidth
+            : (typeof canvas.clientWidth === 'number' && canvas.clientWidth > 0 ? canvas.clientWidth : CHART_DEFAULT_WIDTH)
+          const height = typeof cachedHeight === 'number' && cachedHeight > 0
+            ? cachedHeight
+            : (typeof canvas.clientHeight === 'number' && canvas.clientHeight > 0 ? canvas.clientHeight : CHART_HEIGHT)
           const dpr = doc.defaultView && Number.isFinite(doc.defaultView.devicePixelRatio) ? doc.defaultView.devicePixelRatio : 1
-          canvas.width = Math.round(width * dpr)
-          canvas.height = Math.round(height * dpr)
+          const pixelWidth = Math.max(1, Math.round(width * dpr))
+          const pixelHeight = Math.max(1, Math.round(height * dpr))
+          if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+          if (canvas.height !== pixelHeight) canvas.height = pixelHeight
           const ctx = canvas.getContext('2d')
           if (!ctx) return
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-          const colors = themeColors(doc, gauge, chart).chart
+          const colors = resolveColors(doc).chart
           const geometry = chart.layoutChart(width, height, daysRef.current)
           chartWidthRef.current = width
+          chartHeightRef.current = height
           chart.drawChart(ctx, geometry, daysRef.current, {
             labels: {
               left: (value) => format.formatCompact(value),
@@ -698,10 +743,17 @@ window.__ModuleLoader__.load({
           })
         }
 
-        const draw = () => {
+        const draw = (remeasure = false) => {
           if (!open) return
+          if (remeasure) {
+            chartWidthRef.current = null
+            chartHeightRef.current = null
+          }
           drawGauge()
           drawChartCanvas()
+          // Cache the tooltip's vertical floor relative to the chart;
+          // pointer moves reuse it until the layout changes (resize/scroll).
+          pointerState.minTop = tooltipMinTop(chartBlockRef.current, dialogRef.current)
         }
 
         // --- the hover highlight animation (canvas only, no React state) ---
@@ -715,7 +767,7 @@ window.__ModuleLoader__.load({
           hoverAnim.raf = null
         }
         const paintHover = () => {
-          if (drawRef.current) drawRef.current()
+          if (drawChartRef.current) drawChartRef.current()
         }
         const finishHoverAnim = () => {
           stopHoverAnim()
@@ -801,26 +853,30 @@ window.__ModuleLoader__.load({
           hoverAnim.raf = requestAnimationFrame(stepHoverAnim)
         }
 
-        // Put the mounted tooltip at the live pointer position with its real
-        // measured size. Runs straight from the pointer handlers (a move
-        // inside one day slot must follow the pointer without a re-render)
-        // and again from the every-render effect below (a freshly mounted
-        // or content-swapped card measures true after React commits it).
+        // Re-measure the tooltip only after a render commit (content swap,
+        // data refresh), never during pointer movement.
+        const measureTooltip = () => {
+          const measured = measuredTooltipSize(tooltipRef.current)
+          tooltipMetrics.width = measured.width
+          tooltipMetrics.height = measured.height
+        }
+
+        // Put the mounted tooltip at the live pointer position using the
+        // cached size and floor. Runs straight from the pointer handlers (a
+        // move inside one day slot must follow the pointer without a
+        // re-render) and again after the every-render measure above.
         const placeTooltip = () => {
           const el = tooltipRef.current
           if (!el || !el.style || typeof el.style !== 'object') return
-          const size = measuredTooltipSize(el)
           const placement = tooltipPlacement(
             pointerState.x,
             pointerState.y,
-            size.width,
-            size.height,
+            tooltipMetrics.width,
+            tooltipMetrics.height,
             pointerState.width,
             pointerState.height,
             TOOLTIP_GAP,
-            // re-read from the live DOM: scrolling or resizing the open
-            // dialog moves the floor with it
-            tooltipMinTop(chartBlockRef.current, dialogRef.current),
+            pointerState.minTop,
           )
           if (!placement) return
           el.style.left = `${placement.left}px`
@@ -831,6 +887,8 @@ window.__ModuleLoader__.load({
         // re-wiring them on every render.
         R.useEffect(() => {
           drawRef.current = draw
+          drawChartRef.current = drawChartCanvas
+          measureTooltip()
           placeTooltip()
         })
 
@@ -844,8 +902,16 @@ window.__ModuleLoader__.load({
           const cleanup = wireDialogLifecycle({
             dialog: dialogRef.current,
             canvases: [gaugeCanvasRef.current, chartCanvasRef.current].filter(Boolean),
-            draw: () => {
+            draw: (remeasure) => {
+              if (drawRef.current) drawRef.current(remeasure)
+            },
+            onThemeChange: () => {
+              colorCache.ready = false
               if (drawRef.current) drawRef.current()
+            },
+            onScroll: () => {
+              pointerState.minTop = tooltipMinTop(chartBlockRef.current, dialogRef.current)
+              placeTooltip()
             },
             onEscape: () => openStore.close(),
             doc,
@@ -856,6 +922,10 @@ window.__ModuleLoader__.load({
             hoverStore.reset()
             detailsStore.reset()
             pointerState.x = pointerState.y = pointerState.width = pointerState.height = pointerState.minTop = null
+            chartWidthRef.current = null
+            chartHeightRef.current = null
+            tooltipMetrics.width = TOOLTIP_FALLBACK_WIDTH
+            tooltipMetrics.height = TOOLTIP_FALLBACK_HEIGHT
             lastHoverDay = null
             // stop any in-flight highlight fade and clear its state
             stopHoverAnim()
@@ -869,19 +939,24 @@ window.__ModuleLoader__.load({
             hoverAnim.band.from = null
             hoverAnim.band.to = null
             hoverAnim.first = false
+            // the next open resolves theme tokens fresh
+            colorCache.ready = false
+            colorCache.gauge = null
+            colorCache.chart = null
           }
         }, [open])
 
-        // Redraw when the data behind the canvases changes, or when the
-        // hover highlight or the details toggle re-render the section.
-        // The snapshot itself rides the deps: any refresh (even one that
-        // leaves the success rate untouched, e.g. a history-day change)
-        // must repaint both canvases.
+        // Redraw both canvases when the data behind them or the details
+        // layout changes. Hover changes repaint only the chart through its
+        // own animation path, so a slot change must not trigger this full
+        // gauged redraw. The snapshot itself rides the deps: any refresh
+        // (even one that leaves the success rate untouched, e.g. a
+        // history-day change) must repaint both canvases.
         R.useEffect(() => {
           if (!open) return undefined
           if (drawRef.current) drawRef.current()
           return undefined
-        }, [open, snapshot, hoverIndex, expanded])
+        }, [open, snapshot, expanded])
 
         // the whole surface is inert while closed — not even a wrapper
         if (!open) return null
@@ -1019,19 +1094,26 @@ window.__ModuleLoader__.load({
         const chartPointer = (event) => {
           try {
             const target = event && typeof event === 'object' ? event.currentTarget : null
-            const width = targetWidthOf(target)
+            const cachedWidth = chartWidthRef.current
+            const width = typeof cachedWidth === 'number' && cachedWidth > 0 ? cachedWidth : targetWidthOf(target)
             if (!(width > 0)) return
             const x = pointerXOf(event, target)
             if (x === null) return
-            const height = targetHeightOf(target) || CHART_HEIGHT
+            const cachedHeight = chartHeightRef.current
+            const height = typeof cachedHeight === 'number' && cachedHeight > 0
+              ? cachedHeight
+              : (targetHeightOf(target) || CHART_HEIGHT)
             const y = pointerYOf(event, target)
             pointerState.x = x
             pointerState.y = y
             pointerState.width = width
             pointerState.height = height
-            // how far the card may rise past the chart: the visible
-            // dialog's top edge relative to this chart container
-            pointerState.minTop = tooltipMinTop(target, dialogRef.current)
+            if (pointerState.minTop === null) {
+              // how far the card may rise past the chart: the visible
+              // dialog's top edge relative to this chart container. The
+              // open draw normally caches this; read once as a fallback.
+              pointerState.minTop = tooltipMinTop(target, dialogRef.current)
+            }
             const geometry = chart.layoutChart(width, height, daysRef.current)
             const hitIndex = chart.hitTestDay(geometry, x)
             hoverStore.set(hitIndex)
@@ -1069,7 +1151,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dtt-tooltip-label' }, label),
           h('span', { className: 'dtt-tooltip-value' + (failure ? ' dtt-tooltip-failure' : '') }, value),
         )
-        const size = measuredTooltipSize(tooltipRef.current)
+        const size = tooltipMetrics
         const placement = tooltipPlacement(
           pointerState.x,
           pointerState.y,
