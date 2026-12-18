@@ -42,16 +42,18 @@ window.__ModuleLoader__.load({
       // children) — never above the host's own modal stack.
       '.dtt-overlay{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:12px;pointer-events:auto;',
       'background:var(--dsw-alias-bg-mask-1,rgba(15,18,25,0.45));backdrop-filter:var(--dsw-mask-blur,blur(8px));-webkit-backdrop-filter:var(--dsw-mask-blur,blur(8px));}',
-      '.dtt-dialog{box-sizing:border-box;width:min(600px,calc(100vw - 24px));max-height:calc(100vh - 48px);overflow:auto;',
-      'border-radius:var(--dsw-radius-lg,16px);padding:20px;display:flex;flex-direction:column;gap:14px;',
-      'background:var(--dsw-alias-bg-layer-2,#1b1b1c);color:var(--dsw-alias-label-primary);',
+      '.dtt-dialog{box-sizing:border-box;width:min(1040px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;',
+      'border-radius:var(--dsw-radius-lg,16px);padding:24px;display:flex;flex-direction:column;gap:16px;',
+      'background:var(--dsw-alias-bg-base,#141416);color:var(--dsw-alias-label-primary);',
       'box-shadow:var(--dsw-elevation-prominent,0 12px 40px rgba(0,0,0,0.2));}',
-      '.dtt-modal-head{display:flex;align-items:flex-start;gap:8px;}',
-      '.dtt-modal-heading{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;}',
-      '.dtt-eyebrow{font-size:11px;line-height:16px;letter-spacing:0.08em;text-transform:uppercase;',
-      'color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;}',
-      '.dtt-modal-title{margin:0;font-size:16px;line-height:24px;font-weight:600;',
+      '.dtt-modal-head{display:flex;align-items:flex-start;gap:12px;}',
+      '.dtt-modal-heading{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:4px;}',
+      '.dtt-eyebrow{display:inline-flex;align-items:center;gap:6px;font-size:11px;line-height:16px;letter-spacing:0.08em;text-transform:uppercase;',
+      'color:var(--dsw-alias-label-tertiary);font-weight:600;font-variant-numeric:tabular-nums;}',
+      '.dtt-eyebrow::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--dsw-alias-state-business-primary,#3b82f6);}',
+      '.dtt-modal-title{margin:0;font-size:26px;line-height:1.2;font-weight:650;letter-spacing:-0.02em;',
       'color:var(--dsw-alias-label-primary);}',
+      '.dtt-modal-subtitle{margin:0;max-width:620px;font-size:13.5px;line-height:1.6;color:var(--dsw-alias-label-secondary);}',
       '.dtt-close{flex:none;appearance:none;background:none;border:none;cursor:pointer;width:28px;height:28px;',
       'border-radius:var(--dsw-radius-md,8px);display:flex;align-items:center;justify-content:center;',
       'color:var(--dsw-alias-label-secondary);}',
@@ -60,53 +62,47 @@ window.__ModuleLoader__.load({
       '.dtt-close:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary,var(--dsw-alias-label-primary));}',
       // Loading placeholder: the header stays, the body becomes one centered
       // spinner + text block; no numbers, no chart, no footer.
-      '.dtt-loading{width:100%;min-height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;}',
+      '.dtt-loading{width:100%;min-height:260px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;}',
       '.dtt-spinner{width:24px;height:24px;flex:none;display:block;border-radius:50%;corner-shape:round;',
       'border:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.25));border-top-color:var(--dsw-alias-state-business-primary,var(--dsw-alias-label-primary));',
       'animation:dtt-spin 900ms linear infinite;}',
       '@keyframes dtt-spin{to{transform:rotate(360deg);}}',
       '.dtt-loading-text{font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary);}',
-      // Today's area: numbers column (hero + counters) left, gauge ring
-      // vertically centered on the right.
-      '.dtt-today{display:flex;align-items:center;gap:16px;}',
-      '.dtt-today-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:8px;}',
-      '.dtt-hero{min-width:0;display:flex;flex-direction:column;gap:4px;}',
-      '.dtt-hero-num{font-size:44px;line-height:1.1;font-weight:600;font-variant-numeric:tabular-nums;',
-      'color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-      '.dtt-hero-exact{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;}',
-      '.dtt-gauge{flex:none;position:relative;width:120px;height:120px;display:flex;align-items:center;justify-content:center;}',
-      '.dtt-gauge-canvas{width:120px;height:120px;display:block;}',
-      '.dtt-gauge-center{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;',
-      'font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);pointer-events:none;}',
-      '.dtt-gauge-label{position:absolute;left:0;right:0;top:calc(50% + 20px);text-align:center;',
-      'font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);pointer-events:none;}',
-      // Three call counters under the main area, hairline separated.
-      '.dtt-metrics{width:100%;display:flex;align-items:stretch;}',
-      '.dtt-metric{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:2px;padding:0 12px;',
-      'border-inline-start:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.25));}',
-      '.dtt-metric:first-child{border-inline-start:none;padding-inline-start:0;}',
-      '.dtt-metric-label{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);}',
-      '.dtt-metric-value{font-size:20px;line-height:26px;font-weight:600;font-variant-numeric:tabular-nums;',
-      'color:var(--dsw-alias-label-primary);}',
-      // Failures carry a text marker too, not only color.
-      '.dtt-metric-failure .dtt-metric-value{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-primary));}',
-      '.dtt-section-label{font-size:12px;line-height:18px;font-weight:500;letter-spacing:0.02em;',
-      'color:var(--dsw-alias-label-secondary);}',
-      '.dtt-calls-section{width:100%;display:flex;flex-direction:column;gap:6px;}',
-      // Near-7-days section below a hairline divider.
-      '.dtt-divider{width:100%;height:1px;flex:none;border:none;',
-      'background:var(--dsw-alias-border-l2,rgba(128,128,128,0.25));margin:2px 0;}',
-      '.dtt-week{width:100%;display:flex;flex-direction:column;gap:10px;}',
-      '.dtt-week-head{display:flex;align-items:center;justify-content:space-between;gap:12px;}',
-      '.dtt-week-heading{min-width:0;display:flex;flex-direction:column;gap:2px;}',
-      '.dtt-week-total{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);',
+      // Summary cards: four equal columns under the header, each card a
+      // rounded theme-token surface with a semantic-tinted icon block.
+      '.dtt-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;}',
+      '.dtt-stat{position:relative;min-width:0;padding:17px 18px 16px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,0.25));',
+      'border-radius:16px;background:var(--dsw-alias-bg-layer-1,#1b1b1c);}',
+      '.dtt-stat-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:13px;}',
+      '.dtt-stat-label{color:var(--dsw-alias-label-secondary);font-size:12.5px;font-weight:550;line-height:1.35;}',
+      '.dtt-stat-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 32px;width:32px;height:32px;border-radius:10px;',
+      'background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,0.12));color:var(--dsw-alias-label-secondary);}',
+      '.dtt-tone-tokens .dtt-stat-icon{color:var(--dsw-alias-state-business-primary,#3b82f6);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#3b82f6) 13%,transparent);}',
+      '.dtt-tone-calls .dtt-stat-icon{color:var(--dsw-alias-state-done-primary,#7c3aed);background:color-mix(in srgb,var(--dsw-alias-state-done-primary,#7c3aed) 13%,transparent);}',
+      '.dtt-tone-success .dtt-stat-icon{color:var(--dsw-alias-state-success-primary,#12c48b);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#12c48b) 13%,transparent);}',
+      '.dtt-tone-week .dtt-stat-icon{color:var(--dsw-alias-state-warn-primary,#f59e0b);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#f59e0b) 13%,transparent);}',
+      '.dtt-stat-value{color:var(--dsw-alias-label-primary);font-size:30px;font-weight:650;line-height:1.15;letter-spacing:-0.025em;',
       'font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.dtt-stat-detail{margin-top:8px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.45;',
+      'font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.dtt-stat-foot{margin-top:10px;padding-top:10px;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,0.25));',
+      'color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums;',
+      'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      // Near-7-days card: the chart and details views live inside one
+      // rounded card; the heading copy and the legend/switch swap by view.
+      '.dtt-week{box-sizing:border-box;width:100%;display:flex;flex-direction:column;gap:12px;padding:20px;',
+      'border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,0.25));border-radius:16px;background:var(--dsw-alias-bg-layer-1,#1b1b1c);}',
+      '.dtt-week-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px 20px;}',
+      '.dtt-week-heading{min-width:0;flex:1 1 260px;display:flex;flex-direction:column;gap:4px;}',
+      '.dtt-week-title{margin:0;font-size:15px;line-height:1.4;font-weight:600;color:var(--dsw-alias-label-primary);}',
+      '.dtt-week-subtitle{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);}',
+      '.dtt-week-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 16px;}',
       // The week body holds two mutually exclusive views: the chart view
-      // (legend + chart or empty state) and the details card. The chart
-      // view is hidden with [hidden] rather than unmounted so its canvas
-      // stays observed by the dialog's ResizeObserver.
+      // (chart or empty state) and the details card. The chart view is
+      // hidden with [hidden] rather than unmounted so its canvas stays
+      // observed by the dialog's ResizeObserver.
       '.dtt-week-body{width:100%;}',
-      '.dtt-week-chart{width:100%;display:flex;flex-direction:column;gap:10px;}',
+      '.dtt-week-chart{width:100%;display:flex;flex-direction:column;}',
       '.dtt-week-chart[hidden]{display:none;}',
       '.dtt-details-btn{flex:none;appearance:none;background:none;border:none;cursor:pointer;',
       'display:flex;align-items:center;gap:4px;padding:4px 6px;border-radius:var(--dsw-radius-md,8px);',
@@ -114,19 +110,21 @@ window.__ModuleLoader__.load({
       '.dtt-details-btn:hover{color:var(--dsw-alias-label-primary);}',
       '.dtt-details-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary,var(--dsw-alias-label-primary));}',
       '.dtt-details-icon{width:12px;height:12px;flex:none;display:block;}',
-      // The chart legend: one swatch per series, DOM text only.
-      '.dtt-legend{display:flex;align-items:center;gap:16px;}',
+      // The chart legend: one swatch per series, DOM text only. Bars use
+      // the blue business token, the request line the purple done token.
+      '.dtt-legend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;}',
       '.dtt-legend-item{display:flex;align-items:center;gap:6px;font-size:11px;line-height:16px;',
       'color:var(--dsw-alias-label-tertiary);}',
       '.dtt-legend-swatch{width:10px;height:10px;flex:none;display:block;border-radius:2px;',
       'background:var(--dsw-alias-state-business-primary,#3b82f6);}',
       '.dtt-legend-line{width:14px;height:0;flex:none;display:block;',
-      'border-top:2px solid var(--dsw-alias-label-primary,rgba(128,128,128,0.9));}',
+      'border-top:2px solid var(--dsw-alias-state-done-primary,#7c3aed);}',
       // The chart itself: relative container so the tooltip can clamp inside.
       '.dtt-chart{position:relative;width:100%;}',
-      // 223px canvas + 16px legend line-height + 10px week-chart gap = 249px,
-      // the details card height: toggling views keeps the dialog height fixed.
-      '.dtt-chart-canvas{display:block;width:100%;height:223px;}',
+      // 272px canvas: the details table is 1 header + 7 days + 1 total row
+      // at 30px each plus the 2px card border = 272px, so toggling views
+      // keeps the dialog height fixed.
+      '.dtt-chart-canvas{display:block;width:100%;height:272px;}',
       // The tooltip is placed entirely by the inline left/top style that
       // follows the pointer (at its upper right, flipped to the upper left
       // when crowded). Horizontally it is clamped inside this relative
@@ -155,30 +153,29 @@ window.__ModuleLoader__.load({
       '.dtt-tooltip-failure{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-primary));}',
       '.dtt-tooltip-visible{opacity:1;visibility:visible;',
       'transition:opacity 200ms cubic-bezier(0.23,1,0.32,1) 0s,visibility 0s linear 0s;}',
-      // All-zero empty state: the same 223px box as the chart canvas (under
-      // the same 16px legend + 10px gap) so a zero week also toggles at the
-      // details card height (249px) and never changes the dialog height.
-      '.dtt-empty-week{width:100%;box-sizing:border-box;min-height:223px;display:flex;',
-      'align-items:center;justify-content:center;text-align:center;font-size:13px;line-height:20px;',
-      'color:var(--dsw-alias-label-tertiary);}',
+      // All-zero empty state: the same 272px box as the chart canvas so a
+      // zero week also toggles at the details card height.
+      '.dtt-empty-week{box-sizing:border-box;width:100%;min-height:272px;display:flex;align-items:center;justify-content:center;',
+      'text-align:center;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary);}',
       // Details table: a hairline card with a rounded clip around the scroll
-      // area, which stays horizontally scrollable on narrow screens.
-      '.dtt-details-card{overflow:hidden;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.25));',
-      'border-radius:12px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#fff) 2.5%,transparent);}',
+      // area, which stays horizontally scrollable on narrow screens. The
+      // 1px top/bottom border plus 9 rows × 30px equals the 272px canvas.
+      '.dtt-details-card{overflow:hidden;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,0.25));',
+      'border-radius:12px;}',
       // The narrow-screen horizontal scrollbar is hidden so a layout-taking
       // classic scrollbar can never grow the card (and the dialog) taller
       // than the chart view; wheel/trackpad/touch scrolling still works.
       '.dtt-details-scroll{width:100%;overflow-x:auto;scrollbar-width:none;}',
       '.dtt-details-scroll::-webkit-scrollbar{display:none;}',
-      // A min-width keeps the table readable on narrow screens, where the
-      // scroll wrapper takes over instead of squeezing the columns.
-      '.dtt-table{width:100%;min-width:380px;border-collapse:collapse;font-size:12px;line-height:18px;}',
-      '.dtt-table th{height:30px;padding:0 12px;font-size:11px;line-height:16px;font-weight:500;letter-spacing:0.02em;',
+      // A min-width keeps the six columns readable on narrow screens,
+      // where the scroll wrapper takes over instead of squeezing them.
+      '.dtt-table{width:100%;min-width:620px;border-collapse:collapse;font-size:12px;line-height:18px;}',
+      '.dtt-table th{box-sizing:border-box;height:30px;padding:0 12px;font-size:11px;line-height:16px;font-weight:500;letter-spacing:0.02em;',
       'text-align:start;color:var(--dsw-alias-label-tertiary);color:color-mix(in srgb,var(--dsw-alias-label-tertiary) 78%,transparent);',
       'border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.25));',
       'background:color-mix(in srgb,var(--dsw-alias-label-primary,#fff) 2%,transparent);}',
       '.dtt-table th.dtt-th-num{text-align:end;}',
-      '.dtt-table td{height:30px;padding:0 12px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.12));',
+      '.dtt-table td{box-sizing:border-box;height:30px;padding:0 12px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.12));',
       'border-bottom-color:color-mix(in srgb,var(--dsw-alias-border-l2,rgba(128,128,128,0.25)) 55%,transparent);',
       'color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;',
       'transition:background-color 130ms ease,box-shadow 130ms ease;}',
@@ -201,13 +198,21 @@ window.__ModuleLoader__.load({
       '.dtt-table tbody tr:hover td:first-child{box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary,#3b82f6);}',
       '}',
       '.dtt-table tbody tr:last-child td{border-bottom:none;}',
+      // The 7-day total row closes the table at the same 30px row height.
+      '.dtt-table tfoot th,.dtt-table tfoot td{box-sizing:border-box;height:30px;padding:0 12px;',
+      'background:color-mix(in srgb,var(--dsw-alias-label-primary,#fff) 3%,transparent);',
+      'font-weight:600;color:var(--dsw-alias-label-primary);border-bottom:none;}',
+      '.dtt-table tfoot th{text-align:start;}',
+      '.dtt-table tfoot td{text-align:end;font-variant-numeric:tabular-nums;}',
+      '.dtt-table tfoot td.dtt-td-failure{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-primary));}',
+      '.dtt-table tfoot td.dtt-td-zero{color:var(--dsw-alias-label-tertiary);}',
       '.dtt-modal-foot{display:flex;flex-direction:column;gap:4px;}',
       '.dtt-scope{margin:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);}',
       '.dtt-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;',
       'font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;}',
       '.dtt-stale{color:var(--dsw-alias-state-warn-primary,var(--dsw-alias-label-secondary));}',
-      // Entrance: opacity/transform only, five staggered steps, reduced
-      // motion switches all of it off.
+      // Entrance: opacity/transform only, staggered steps, reduced motion
+      // switches all of it off.
       '@keyframes dtt-rise-in{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:translateY(0);}}',
       '.dtt-rise{animation:dtt-rise-in 240ms ease-out both;}',
       '.dtt-d0{animation-delay:0ms;}',
@@ -216,10 +221,9 @@ window.__ModuleLoader__.load({
       '.dtt-d3{animation-delay:210ms;}',
       '.dtt-d4{animation-delay:280ms;}',
       '.dtt-d5{animation-delay:350ms;}',
-      // Narrow screens: today's area stacks vertically and the details table
-      // scrolls sideways instead of squeezing. The chart keeps its 223px
-      // height so switching views still leaves the dialog height unchanged.
-      '@media (max-width:559px){.dtt-today{flex-direction:column;align-items:stretch;}}',
+      // Responsive summary grid: 2 columns then 1 on narrow screens.
+      '@media (max-width:860px){.dtt-stats{grid-template-columns:repeat(2,minmax(0,1fr));}}',
+      '@media (max-width:520px){.dtt-stats{grid-template-columns:repeat(1,minmax(0,1fr));}.dtt-dialog{padding:14px;}.dtt-week{padding:16px 14px;}.dtt-stat{padding:15px 15px 14px;}.dtt-stat-value{font-size:26px;}}',
       // Short viewports: scroll the dialog instead of clipping it.
       '@media (max-height:640px){.dtt-dialog{gap:10px;padding:14px;}}',
       '@media (prefers-reduced-motion:reduce){.dtt-rise{animation:none;}.dtt-spinner{animation:none;}.dtt-tooltip{transition:none;}.dtt-table td{transition:none;}}',

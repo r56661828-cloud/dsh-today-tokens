@@ -132,31 +132,43 @@ function fakeCtx() {
             wide: { zh: '今日 {v} tokens · {c} 次请求', en: 'Today {v} tokens · {c} requests' },
             title: { zh: '今日 {e} tokens · {c} 次请求', en: 'Today {e} tokens · {c} requests' },
             label: { zh: '今日 tokens', en: 'Today tokens' },
-            eyebrow: { zh: '今日 · {d}', en: 'TODAY · {d}' },
-            modalTitle: { zh: '今日用量仪表', en: 'Today usage dashboard' },
+            eyebrow: { zh: '本机 · 最近 7 天', en: 'Local · last 7 days' },
+            modalTitle: { zh: '用量统计', en: 'Usage stats' },
+            modalSubtitle: { zh: '汇总本机所有会话的模型调用与 Token 消耗，按本地自然日统计。', en: 'Model calls and token usage across every local session, grouped by local calendar day.' },
             close: { zh: '关闭', en: 'Close' },
-            successRate: { zh: '成功率', en: 'Success rate' },
-            totalCalls: { zh: '总调用', en: 'Total calls' },
-            successLabel: { zh: '成功', en: 'Succeeded' },
-            failureLabel: { zh: '失败', en: 'Failed' },
             scope: { zh: 'scope-text', en: 'scope-text' },
             updatedAt: { zh: '更新于 {time}', en: 'Updated {time}' },
             stale: { zh: '数据可能不是最新', en: 'Data may be out of date' },
             loading: { zh: '正在玩命计算中...', en: 'Crunching the numbers...' },
-            weekTitle: { zh: '近 7 日', en: 'Last 7 days' },
-            weekTotal: { zh: '合计 {v} tokens · {c} 次请求', en: 'Total {v} tokens · {c} requests' },
-            weekTotalTitle: { zh: '近 7 日合计 {e} tokens · {c} 次请求', en: '7-day total {e} tokens · {c} requests' },
+            cardTodayTokens: { zh: '今日 Token', en: 'Tokens today' },
+            cardTodayCalls: { zh: '今日请求', en: 'Requests today' },
+            cardSuccessRate: { zh: '今日成功率', en: 'Success rate today' },
+            cardWeekTokens: { zh: '近 7 日 Token', en: 'Tokens in 7 days' },
+            cardExactTokens: { zh: '{value} tokens', en: '{value} tokens' },
+            cardOutcome: { zh: '成功 {success} · 失败 {failure}', en: 'Succeeded {success} · failed {failure}' },
+            cardWeekRate: { zh: '近 7 日 {rate}', en: '7-day rate {rate}' },
+            cardWeekExact: { zh: '共 {value} tokens', en: '{value} tokens total' },
+            cardAvgPerDay: { zh: '日均 {value} tokens', en: 'Daily average {value} tokens' },
+            vsYesterday: { zh: '较昨日 {delta}', en: '{delta} vs yesterday' },
+            noYesterday: { zh: '昨日无用量', en: 'No usage yesterday' },
+            trendTitle: { zh: '近 7 日趋势', en: '7-day trend' },
+            trendSubtitle: { zh: 'Token 与请求次数按日汇总。悬停图表可查看单日详情，切到明细可看完整数值。', en: 'Tokens and requests by day. Hover the chart to inspect a day; switch to details for exact values.' },
+            tableTitle: { zh: '每日明细', en: 'Daily breakdown' },
+            tableSubtitle: { zh: '今天在最上方 · 按本地自然日统计', en: 'Today first · grouped by local calendar day' },
             detailsShow: { zh: '查看明细', en: 'View details' },
             detailsBack: { zh: '返回图表', en: 'Back to chart' },
-            legendTokens: { zh: 'Tokens（柱）', en: 'Tokens (bars)' },
-            legendCalls: { zh: '请求数（线）', en: 'Requests (line)' },
+            legendTokens: { zh: 'Token（柱）', en: 'Tokens (bars)' },
+            legendCalls: { zh: '请求（线）', en: 'Requests (line)' },
             weekEmpty: { zh: '近 7 日暂无数据', en: 'No data in the last 7 days' },
             colDate: { zh: '日期', en: 'Date' },
             colTokens: { zh: 'Tokens', en: 'Tokens' },
             colCalls: { zh: '请求', en: 'Requests' },
             colSuccess: { zh: '成功', en: 'Succeeded' },
             colFailure: { zh: '失败', en: 'Failed' },
+            colRate: { zh: '成功率', en: 'Success rate' },
+            tableTotal: { zh: '7 日合计', en: '7-day total' },
             todayDate: { zh: '今天 {d}', en: 'Today {d}' },
+            todayMark: { zh: '今天', en: 'Today' },
           }
           const tpl = templates[key]
           return tpl ? tpl.zh.replace(/\{(\w+)\}/g, (_, name) => String(vars ? vars[name] : '')) : key
@@ -205,6 +217,18 @@ test('apply registers dictionaries, both slots (row + overlay) and store polling
     assert.equal(ctx.dictionaries[0].dict.en.detailsBack, 'Back to chart')
     assert.equal(ctx.dictionaries[0].dict.zh.detailsHide, undefined)
     assert.equal(ctx.dictionaries[0].dict.en.detailsHide, undefined)
+    assert.equal(ctx.dictionaries[0].dict.zh.eyebrow, '本机 · 最近 7 天')
+    assert.equal(ctx.dictionaries[0].dict.zh.modalTitle, '用量统计')
+    assert.equal(ctx.dictionaries[0].dict.zh.modalSubtitle, '汇总本机所有会话的模型调用与 Token 消耗，按本地自然日统计。')
+    assert.equal(ctx.dictionaries[0].dict.en.modalTitle, 'Usage stats')
+    for (const key of ['cardTodayTokens', 'cardTodayCalls', 'cardSuccessRate', 'cardWeekTokens', 'cardExactTokens', 'cardOutcome', 'cardWeekRate', 'cardWeekExact', 'cardAvgPerDay', 'vsYesterday', 'noYesterday', 'trendTitle', 'trendSubtitle', 'tableTitle', 'tableSubtitle', 'colRate', 'tableTotal']) {
+      assert.equal(typeof ctx.dictionaries[0].dict.zh[key], 'string', `zh ${key}`)
+      assert.equal(typeof ctx.dictionaries[0].dict.en[key], 'string', `en ${key}`)
+    }
+    for (const key of ['sectionTokens', 'sectionCalls', 'weekTotal', 'weekTotalTitle', 'successRate', 'totalCalls', 'successLabel', 'failureLabel']) {
+      assert.equal(ctx.dictionaries[0].dict.zh[key], undefined, `removed zh key ${key}`)
+      assert.equal(ctx.dictionaries[0].dict.en[key], undefined, `removed en key ${key}`)
+    }
 
     // two official slots: the sidebar row and the overlay modal
     assert.deepEqual(ctx.slotsInjected, ['sidebar.footer.action', 'shell.overlay'])
@@ -279,6 +303,32 @@ test('format: wide compact, rail M format, exact grouping, clock', async () => {
   assert.equal(formatClock(new Date(2026, 11, 15, 23, 59, 59).getTime()), '23:59:59')
 })
 
+test('format: formatSignedDelta shows signed one-decimal percent changes and handles no baseline', async () => {
+  const { formatSignedDelta } = harness.mods.get('client.format.js').exports
+  assert.equal(typeof formatSignedDelta, 'function')
+  // no usable baseline → null (the card renders 昨日无用量)
+  for (const previous of [0, -1, -100, null, undefined, NaN, Infinity, -Infinity, '5']) {
+    assert.equal(formatSignedDelta(10, previous), null, `previous ${String(previous)} yields null`)
+  }
+  // positive, negative, zero and trimmed .0
+  assert.equal(formatSignedDelta(150, 100), '+50%')
+  assert.equal(formatSignedDelta(113333, 100000), '+13.3%')
+  assert.equal(formatSignedDelta(50, 100), '-50%')
+  assert.equal(formatSignedDelta(99, 100), '-1.0%'.replace('.0', ''))
+  assert.equal(formatSignedDelta(100, 100), '0%')
+  assert.equal(formatSignedDelta(100.04, 100), '0%')
+  assert.equal(formatSignedDelta(0, 100), '-100%')
+  // a missing/non-finite current value reads as 0 instead of NaN
+  for (const current of [null, undefined, NaN, Infinity, '5']) {
+    assert.equal(formatSignedDelta(current, 100), '-100%')
+  }
+  // never produces NaN/Infinity text
+  for (const [current, previous] of [[NaN, 1], [1, NaN], [Infinity, 1], [1e9, 1]]) {
+    const result = formatSignedDelta(current, previous)
+    assert.ok(result === null || !/NaN|Infinity/.test(result), `delta(${current}, ${previous}) = ${result}`)
+  }
+})
+
 test('format: formatMonthDay splits the key textually and degrades safely', async () => {
   const { formatMonthDay } = harness.mods.get('client.format.js').exports
   assert.equal(formatMonthDay('2026-12-15'), '12-15')
@@ -334,42 +384,71 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-overlay\{[^}]*pointer-events:auto;/)
   assert.match(CSS, /\.dtt-overlay\{[^}]*background:var\(--dsw-alias-bg-mask-1,/)
   assert.match(CSS, /\.dtt-overlay\{[^}]*backdrop-filter:var\(--dsw-mask-blur,/)
-  assert.match(CSS, /\.dtt-dialog\{[^}]*width:min\(600px,calc\(100vw - 24px\)\)/)
-  assert.match(CSS, /\.dtt-dialog\{[^}]*max-height:calc\(100vh - 48px\)/)
+  assert.match(CSS, /\.dtt-dialog\{[^}]*width:min\(1040px,calc\(100vw - 32px\)\)/)
+  assert.match(CSS, /\.dtt-dialog\{[^}]*max-height:calc\(100vh - 32px\)/)
   assert.match(CSS, /\.dtt-dialog\{[^}]*overflow:auto/)
-  assert.match(CSS, /\.dtt-dialog\{[^}]*background:var\(--dsw-alias-bg-layer-2,/)
+  assert.match(CSS, /\.dtt-dialog\{[^}]*background:var\(--dsw-alias-bg-base,/)
   assert.match(CSS, /\.dtt-dialog\{[^}]*box-shadow:var\(--dsw-elevation-prominent,/)
-  assert.match(CSS, /border-inline-start:1px solid var\(--dsw-alias-border-l2,/)
   assert.match(CSS, /color:var\(--dsw-alias-state-warn-primary,var\(--dsw-alias-label-secondary\)\)/)
-  assert.match(CSS, /\.dtt-gauge-canvas\{[^}]*width:120px;height:120px/)
-  // the hero number shrank to make room for the 7-day section
-  assert.match(CSS, /\.dtt-hero-num\{[^}]*font-size:44px/)
-  assert.match(CSS, /\.dtt-section-label\{[^}]*color:var\(--dsw-alias-label-secondary\)/)
-  assert.match(CSS, /\.dtt-calls-section\{[^}]*flex-direction:column/)
+  // header: larger title, subtitle, and the colored eyebrow dot
+  assert.match(CSS, /\.dtt-modal-title\{[^}]*font-size:26px/)
+  assert.match(CSS, /\.dtt-modal-subtitle\{[^}]*font-size:13\.5px/)
+  assert.match(CSS, /\.dtt-eyebrow\{[^}]*display:inline-flex/)
+  assert.match(CSS, /\.dtt-eyebrow::before\{[^}]*background:var\(--dsw-alias-state-business-primary/)
   assert.match(CSS, /\.dtt-close-icon\{width:16px;height:16px;flex:none;display:block;/)
+  // summary cards: four columns, card chrome from the theme tokens, and
+  // every tone colored by its own semantic token (never brand/label)
+  assert.match(CSS, /\.dtt-stats\{[^}]*grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/)
+  assert.match(CSS, /\.dtt-stats\{[^}]*gap:14px/)
+  assert.match(CSS, /\.dtt-stat\{[^}]*border:1px solid var\(--dsw-alias-border-l1,/)
+  assert.match(CSS, /\.dtt-stat\{[^}]*border-radius:16px/)
+  assert.match(CSS, /\.dtt-stat\{[^}]*background:var\(--dsw-alias-bg-layer-1,/)
+  assert.match(CSS, /\.dtt-stat-icon\{[^}]*width:32px;height:32px/)
+  assert.match(CSS, /\.dtt-stat-icon\{[^}]*border-radius:10px/)
+  assert.match(CSS, /\.dtt-stat-value\{[^}]*font-size:30px/)
+  assert.match(CSS, /\.dtt-stat-foot\{[^}]*border-top:1px solid var\(--dsw-alias-border-l1,/)
+  assert.match(CSS, /\.dtt-tone-tokens \.dtt-stat-icon\{[^}]*color:var\(--dsw-alias-state-business-primary/)
+  assert.match(CSS, /\.dtt-tone-tokens \.dtt-stat-icon\{[^}]*background:color-mix\(in srgb,var\(--dsw-alias-state-business-primary[^)]*\) 13%,transparent\)/)
+  assert.match(CSS, /\.dtt-tone-calls \.dtt-stat-icon\{[^}]*color:var\(--dsw-alias-state-done-primary/)
+  assert.match(CSS, /\.dtt-tone-calls \.dtt-stat-icon\{[^}]*background:color-mix\(in srgb,var\(--dsw-alias-state-done-primary[^)]*\) 13%,transparent\)/)
+  assert.match(CSS, /\.dtt-tone-success \.dtt-stat-icon\{[^}]*color:var\(--dsw-alias-state-success-primary/)
+  assert.match(CSS, /\.dtt-tone-success \.dtt-stat-icon\{[^}]*background:color-mix\(in srgb,var\(--dsw-alias-state-success-primary[^)]*\) 13%,transparent\)/)
+  assert.match(CSS, /\.dtt-tone-week \.dtt-stat-icon\{[^}]*color:var\(--dsw-alias-state-warn-primary/)
+  assert.match(CSS, /\.dtt-tone-week \.dtt-stat-icon\{[^}]*background:color-mix\(in srgb,var\(--dsw-alias-state-warn-primary[^)]*\) 13%,transparent\)/)
+  assert.doesNotMatch(CSS, /--dsw-alias-brand-primary/)
+  // dead gauge/hero/metrics rules are gone
+  for (const dead of ['.dtt-gauge', '.dtt-hero', '.dtt-metrics', '.dtt-metric', '.dtt-calls-section', '.dtt-today{', '.dtt-today-main', '.dtt-section-label', '.dtt-divider']) {
+    assert.equal(CSS.includes(dead), false, `dead rule ${dead} must be gone`)
+  }
+  // the week block is a rounded card
+  assert.match(CSS, /\.dtt-week\{[^}]*border:1px solid var\(--dsw-alias-border-l1,/)
+  assert.match(CSS, /\.dtt-week\{[^}]*border-radius:16px/)
+  assert.match(CSS, /\.dtt-week\{[^}]*background:var\(--dsw-alias-bg-layer-1,/)
+  assert.match(CSS, /\.dtt-week\{[^}]*padding:20px/)
+  assert.match(CSS, /\.dtt-week-subtitle\{/)
   // near-7-days views: the chart view (legend + chart/empty) and the
   // details card are mutually exclusive; hiding the chart view keeps its
   // canvas mounted but display:none so the ResizeObserver stays bound.
   assert.match(CSS, /\.dtt-week-body\{[^}]*width:100%/)
-  assert.match(CSS, /\.dtt-week-chart\{[^}]*display:flex;flex-direction:column;gap:10px/)
+  assert.match(CSS, /\.dtt-week-chart\{[^}]*display:flex;flex-direction:column/)
   assert.match(CSS, /\.dtt-week-chart\[hidden\]\{display:none;\}/)
   assert.doesNotMatch(CSS, /\.dtt-details-closed/)
   assert.doesNotMatch(CSS, /\.dtt-details\{/)
-  // narrow screens: today area stacks, details scroll; the chart keeps
-  // its full height so switching views never changes the dialog height
-  assert.match(CSS, /@media \(max-width:559px\)\{[^@]*\.dtt-today\{[^}]*flex-direction:column/)
-  // pin the whole one-line media block: a broken block close would leave a
-  // stray global rule and an orphan `}`
-  assert.match(CSS, /@media \(max-width:559px\)\{\.dtt-today\{flex-direction:column;align-items:stretch;\}\}/)
+  // responsive grid: 2 columns at <=860px, 1 column at <=520px, with the
+  // dialog padding shrinking on narrow screens
+  assert.match(CSS, /@media \(max-width:860px\)\{\.dtt-stats\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);\}\}/)
+  assert.match(CSS, /@media \(max-width:520px\)\{[^@]*\.dtt-stats\{grid-template-columns:repeat\(1,minmax\(0,1fr\)\);\}/)
+  assert.match(CSS, /@media \(max-width:520px\)\{[^@]*\.dtt-dialog\{padding:14px;\}/)
   assert.doesNotMatch(CSS, /@media \(max-width:559px\)\{[^@]*\.dtt-chart-canvas/)
   assert.doesNotMatch(CSS, /height:160px/)
   // the stylesheet stays brace-balanced (no orphan closing rule anywhere)
   assert.equal(CSS.split('{').length, CSS.split('}').length)
   assert.match(CSS, /\.dtt-details-scroll\{[^}]*overflow-x:auto/)
   assert.match(CSS, /\.dtt-details-card\{[^}]*overflow:hidden/)
-  assert.match(CSS, /\.dtt-details-card\{[^}]*border:1px solid var\(--dsw-alias-border-l2,/)
+  assert.match(CSS, /\.dtt-details-card\{[^}]*border:1px solid var\(--dsw-alias-border-l1,/)
   assert.match(CSS, /\.dtt-details-card\{[^}]*border-radius:12px/)
-  assert.match(CSS, /\.dtt-details-card\{[^}]*background:color-mix\(in srgb,var\(--dsw-alias-label-primary,#fff\) 2\.5%,transparent\)/)
+  assert.match(CSS, /\.dtt-table th\{[^}]*box-sizing:border-box/)
+  assert.match(CSS, /\.dtt-table td\{[^}]*box-sizing:border-box/)
   assert.match(CSS, /\.dtt-table th\{[^}]*height:30px/)
   assert.match(CSS, /\.dtt-table th\{[^}]*padding:0 12px/)
   assert.match(CSS, /\.dtt-table th\{[^}]*font-size:11px/)
@@ -390,6 +469,8 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-table tbody tr\.dtt-tr-today td:first-child\{box-shadow:inset 2px 0 0 var\(--dsw-alias-state-business-primary,#3b82f6\);\}/)
   assert.match(CSS, /@media \(hover:hover\)\{\.dtt-table tbody tr:hover td\{background:var\(--dsw-alias-interactive-bg-hover\);\}\.dtt-table tbody tr:hover td:first-child\{box-shadow:inset 2px 0 0 var\(--dsw-alias-state-business-primary,#3b82f6\);\}\}/)
   assert.match(CSS, /\.dtt-table tbody tr:last-child td\{border-bottom:none;\}/)
+  assert.match(CSS, /\.dtt-table tfoot th,\.dtt-table tfoot td\{[^}]*height:30px/)
+  assert.match(CSS, /\.dtt-table tfoot th,\.dtt-table tfoot td\{[^}]*font-weight:600/)
   assert.doesNotMatch(CSS, /\.dtt-table[^{]*\{[^}]*cursor:pointer/)
   assert.match(CSS, /@media \(prefers-reduced-motion:reduce\)\{[^@]*\.dtt-table td\{transition:none;\}/)
   // loading placeholder: centered spinner block + reduced-motion shutdown
@@ -417,10 +498,10 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   // behind that inline style
   assert.doesNotMatch(CSS, /\.dtt-tooltip\{[^}]*top:/)
   assert.doesNotMatch(CSS, /\.dtt-tooltip\{[^}]*transform:/)
-  assert.match(CSS, /\.dtt-table\{[^}]*min-width:380px/)
-  assert.match(CSS, /\.dtt-chart-canvas\{[^}]*width:100%;height:223px/)
+  assert.match(CSS, /\.dtt-table\{[^}]*min-width:620px/)
+  assert.match(CSS, /\.dtt-chart-canvas\{[^}]*width:100%;height:272px/)
   assert.match(CSS, /\.dtt-legend-swatch\{[^}]*background:var\(--dsw-alias-state-business-primary/)
-  assert.match(CSS, /\.dtt-legend-line\{[^}]*border-top:2px solid var\(--dsw-alias-label-primary/)
+  assert.match(CSS, /\.dtt-legend-line\{[^}]*border-top:2px solid var\(--dsw-alias-state-done-primary,#7c3aed\)/)
   assert.match(CSS, /\.dtt-table td\{[^}]*font-variant-numeric:tabular-nums/)
   assert.match(CSS, /@media \(prefers-reduced-motion:reduce\)\{[^@]*\.dtt-spinner\{[^}]*animation:none/)
   // entrance animation only moves opacity/transform, and reduced motion kills it
@@ -436,23 +517,28 @@ test('css: view-switch icons and equal-height chart / details views', async () =
   const { CSS } = harness.mods.get('client.css.js').exports
   const { CHART_HEIGHT } = harness.mods.get('client.modal.js').exports
   // the rendered chart height matches the stylesheet rule
-  assert.equal(CHART_HEIGHT, 223)
-  assert.match(CSS, /\.dtt-chart-canvas\{display:block;width:100%;height:223px;\}/)
+  assert.equal(CHART_HEIGHT, 272)
+  assert.match(CSS, /\.dtt-chart-canvas\{display:block;width:100%;height:272px;\}/)
   // the switch icon is a static inline SVG: no rotating chevron leftovers
   assert.match(CSS, /\.dtt-details-icon\{width:12px;height:12px;flex:none;display:block;\}/)
   assert.doesNotMatch(CSS, /\.dtt-chevron/)
   assert.doesNotMatch(CSS, /@media \(prefers-reduced-motion:reduce\)\{[^@]*chevron/)
-  // 223px canvas + 16px legend line-height + 10px week-chart gap = 249px,
-  // the measured height of the details card (table rows are all 30px).
-  assert.match(CSS, /\.dtt-week-chart\{width:100%;display:flex;flex-direction:column;gap:10px;\}/)
-  assert.match(CSS, /\.dtt-legend-item\{[^}]*line-height:16px/)
-  // the all-zero empty state occupies the same 223px box as the canvas so
+  // Equal-height views: 272px chart canvas vs table (1 header + 7 days +
+  // 1 total = 9 rows × 30px) + the 1px top/bottom details-card border.
+  const TABLE_ROWS = 1 + 7 + 1
+  const ROW_HEIGHT = 30
+  const CARD_BORDER = 2
+  assert.equal(TABLE_ROWS * ROW_HEIGHT + CARD_BORDER, CHART_HEIGHT)
+  assert.match(CSS, /\.dtt-week-chart\{width:100%;display:flex;flex-direction:column;[^}]*\}/)
+  // the all-zero empty state occupies the same 272px box as the canvas so
   // the dialog height also stays put when toggling a zero week
-  assert.match(CSS, /\.dtt-empty-week\{[^}]*box-sizing:border-box;[^}]*min-height:223px/)
+  assert.match(CSS, /\.dtt-empty-week\{[^}]*box-sizing:border-box;[^}]*min-height:272px/)
   assert.match(CSS, /\.dtt-empty-week\{[^}]*display:flex;align-items:center;justify-content:center/)
-  // details table geometry: 1 header + 7 rows, every row fixed at 30px
+  // details table geometry: every row (thead, tbody, tfoot) fixed at 30px
+  assert.match(CSS, /\.dtt-details-card\{[^}]*border:1px solid var\(--dsw-alias-border-l1,/)
   assert.match(CSS, /\.dtt-table th\{[^}]*height:30px/)
   assert.match(CSS, /\.dtt-table td\{[^}]*height:30px/)
+  assert.match(CSS, /\.dtt-table tfoot th,\.dtt-table tfoot td\{[^}]*height:30px/)
   // horizontal scrolling on narrow screens must not grow the card through
   // a layout-taking scrollbar: rows keep 30px and the bar stays hidden
   assert.match(CSS, /\.dtt-details-scroll\{[^}]*overflow-x:auto;[^}]*scrollbar-width:none;/)
@@ -679,33 +765,41 @@ function modalT() {
     const templates = {
       wide: '今日 {v} tokens · {c} 次请求',
       title: '今日 {e} tokens · {c} 次请求',
-      eyebrow: '今日 · {d}',
-      modalTitle: '今日用量仪表',
+      eyebrow: '本机 · 最近 7 天',
+      modalTitle: '用量统计',
+      modalSubtitle: '汇总本机所有会话的模型调用与 Token 消耗，按本地自然日统计。',
       close: '关闭',
-      successRate: '成功率',
-      totalCalls: '总调用',
-      successLabel: '成功',
-      failureLabel: '失败',
       scope: '口径：主对话与 LLM 压缩摘要计 tokens；标题生成计为 1 次成功请求，但不计 tokens、无失败记录；重试尝试计为失败，重试事件不重复计。',
-      sectionTokens: '消耗 tokens 数',
-      sectionCalls: '调用次数',
       updatedAt: '更新于 {time}',
       stale: '数据可能不是最新',
-      tokensUnit: 'tokens',
       loading: '正在玩命计算中...',
-      weekTitle: '近 7 日',
-      weekTotal: '合计 {v} tokens · {c} 次请求',
-      weekTotalTitle: '近 7 日合计 {e} tokens · {c} 次请求',
+      cardTodayTokens: '今日 Token',
+      cardTodayCalls: '今日请求',
+      cardSuccessRate: '今日成功率',
+      cardWeekTokens: '近 7 日 Token',
+      cardExactTokens: '{value} tokens',
+      cardOutcome: '成功 {success} · 失败 {failure}',
+      cardWeekRate: '近 7 日 {rate}',
+      cardWeekExact: '共 {value} tokens',
+      cardAvgPerDay: '日均 {value} tokens',
+      vsYesterday: '较昨日 {delta}',
+      noYesterday: '昨日无用量',
+      trendTitle: '近 7 日趋势',
+      trendSubtitle: 'Token 与请求次数按日汇总。悬停图表可查看单日详情，切到明细可看完整数值。',
+      tableTitle: '每日明细',
+      tableSubtitle: '今天在最上方 · 按本地自然日统计',
       detailsShow: '查看明细',
       detailsBack: '返回图表',
-      legendTokens: 'Tokens（柱）',
-      legendCalls: '请求数（线）',
+      legendTokens: 'Token（柱）',
+      legendCalls: '请求（线）',
       weekEmpty: '近 7 日暂无数据',
       colDate: '日期',
       colTokens: 'Tokens',
       colCalls: '请求',
       colSuccess: '成功',
       colFailure: '失败',
+      colRate: '成功率',
+      tableTotal: '7 日合计',
       todayDate: '今天 {d}',
       todayMark: '今天',
     }
@@ -1029,7 +1123,7 @@ function createTodayTokensStoreFresh() {
   return createTodayTokensStore({ fetchImpl: fakeFetch([{ body: { ok: true, tokens: 1 } }]) })
 }
 
-test('modal: closed renders nothing; open renders the full dashboard with chart/details view switching', async () => {
+test('modal: closed renders nothing; open renders the dashboard cards, chart/details view switching and equal views', async () => {
   const { createModalComponent } = harness.mods.get('client.modal.js').exports
   const store = readyStore({
     body: { ok: true, date: '2026-12-15', tokens: 120000000, calls: 40, success: 38, failure: 2, days: WEEK_DAYS },
@@ -1046,43 +1140,44 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   assert.equal(tree.tag, 'div')
   assert.match(tree.props.className, /dtt-overlay/)
 
-  // effect discipline: the lifecycle effect rides [open] only, the redraw
+  // effect discipline: the chart draw-in effect rides [open, loaded,
+  // expanded], the lifecycle effect rides [open] only, and the redraw
   // effect rides [open, snapshot, expanded] — every snapshot refresh
-  // repaints the canvases even when the success rate is unchanged, and
-  // hover changes stay on the chart-only animation path (no full redraw)
+  // repaints the canvas even when the success rate is unchanged.
   const withDeps = harness.effects.filter((entry) => entry.deps !== undefined)
-  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [2, 3, 1, 3])
+  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [3, 1, 3])
   assert.equal(withDeps[0].deps[0], true) // open
-  assert.equal(withDeps[0].deps[1], true) // loaded (the gauge sweep starts once data paints)
+  assert.equal(withDeps[0].deps[1], true) // loaded
+  assert.equal(withDeps[0].deps[2], false) // details expanded (returning replays the draw)
   assert.equal(withDeps[1].deps[0], true) // open
-  assert.equal(withDeps[1].deps[1], true) // loaded (the chart draw starts once data paints)
-  assert.equal(withDeps[1].deps[2], false) // details expanded (returning replays the draw)
   assert.equal(withDeps[2].deps[0], true) // open
-  assert.equal(withDeps[3].deps[0], true) // open
-  assert.equal(withDeps[3].deps[1], store.getSnapshot()) // the snapshot itself
-  assert.equal(withDeps[3].deps[2], false) // details expanded
+  assert.equal(withDeps[2].deps[1], store.getSnapshot()) // the snapshot itself
+  assert.equal(withDeps[2].deps[2], false) // details expanded
   const withoutDeps = harness.effects.filter((entry) => entry.deps === undefined)
   assert.equal(withoutDeps.length, 1) // only the drawRef sync effect runs every render
 
   const dialog = tree.children[0]
   assert.equal(dialog.tag, 'div')
-  // the ready branch's overlay must carry the real dialog element too
   assert.match(dialog.props.className, /dtt-dialog/)
   assert.equal(dialog.props.role, 'dialog')
   assert.equal(dialog.props['aria-modal'], 'true')
   assert.equal(dialog.props.tabIndex, -1)
   assert.equal(typeof dialog.props['aria-labelledby'], 'string')
 
-  // header: eyebrow above the title in a column block, close button right
+  // header: blue-dot eyebrow, larger title, subtitle, close button right
   const header = dialog.children[0]
   assert.equal(header.props.className, 'dtt-modal-head')
   const heading = header.children[0]
   assert.equal(heading.tag, 'div')
   assert.equal(heading.props.className, 'dtt-modal-heading')
   assert.equal(heading.children[0].props.className, 'dtt-eyebrow')
-  assert.equal(heading.children[0].children[0], '今日 · 2026-12-15')
+  assert.equal(heading.children[0].children[0], '本机 · 最近 7 天')
   assert.equal(heading.children[1].tag, 'h2')
-  assert.equal(heading.children[1].children[0], '今日用量仪表')
+  assert.equal(heading.children[1].props.id, 'dtt-modal-title')
+  assert.equal(heading.children[1].children[0], '用量统计')
+  assert.equal(heading.children[2].tag, 'p')
+  assert.equal(heading.children[2].props.className, 'dtt-modal-subtitle')
+  assert.equal(heading.children[2].children[0], '汇总本机所有会话的模型调用与 Token 消耗，按本地自然日统计。')
 
   // close button carries the inline close-outline icon, no text glyph
   const closeBtn = header.children[1]
@@ -1101,47 +1196,95 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   assert.equal(closeIcon.props['data-icon'], 'dsw-icon-close-outline-regular')
   assert.deepEqual(closeIcon.children.map((child) => child.props.d), ['M2.5 2.5L13.5 13.5', 'M13.5 2.5L2.5 13.5'])
 
-  // layout: header, today's area (numbers column + gauge), divider, 7-day
-  // section (with the views inside it), footer — no separate details
-  // section stacked below the week section
-  assert.equal(dialog.children.length, 5)
-  const today = dialog.children[1]
-  assert.equal(today.props.className, 'dtt-today')
-  assert.deepEqual(today.children.map((child) => child.props.className), [
-    'dtt-today-main',
-    'dtt-gauge dtt-rise dtt-d2',
-  ])
-  // the numbers column stacks the hero (with its own section label) and the
-  // three counters; the gauge is NOT inside it
-  const todayMain = today.children[0]
-  assert.equal(todayMain.children[0].children[0].props.className, 'dtt-section-label')
-  assert.equal(todayMain.children[0].children[0].children[0], '消耗 tokens 数')
+  // layout: header, four summary cards, the 7-day card, footer
+  assert.equal(dialog.children.length, 4)
+  const stats = dialog.children[1]
+  assert.equal(stats.tag, 'section')
+  assert.equal(stats.props.className, 'dtt-stats')
+  assert.equal(stats.children.length, 4)
+  assert.deepEqual(stats.children.map((card) => card.tag), ['article', 'article', 'article', 'article'])
+  assert.deepEqual(stats.children.map((card) => card.props.className.match(/dtt-tone-(\w+)/)[1]), ['tokens', 'calls', 'success', 'week'])
+  stats.children.forEach((card) => assert.match(card.props.className, /dtt-stat\b/))
+  stats.children.forEach((card) => assert.match(card.props.className, /\bdtt-rise\b/))
 
-  const callsSection = todayMain.children[1]
-  assert.match(callsSection.props.className, /dtt-calls-section/)
-  assert.equal(callsSection.children[0].props.className, 'dtt-section-label')
-  assert.equal(callsSection.children[0].children[0], '调用次数')
-  const metricsRow = callsSection.children[1]
-  assert.match(metricsRow.props.className, /dtt-metrics/)
-  assert.equal(today.children.includes(metricsRow), false)
-  assert.equal(metricsRow.children.length, 3) // total / success / failure
-  assert.equal(dialog.children[2].tag, 'hr')
-  assert.equal(dialog.children[2].props.className, 'dtt-divider')
+  const assertCard = (card, { label, value, detail, foot, glyph }) => {
+    const cardHead = card.children[0]
+    assert.equal(cardHead.props.className, 'dtt-stat-head')
+    assert.equal(cardHead.children[0].props.className, 'dtt-stat-label')
+    assert.equal(cardHead.children[0].children[0], label)
+    assert.equal(cardHead.children[1].props.className, 'dtt-stat-icon')
+    const icon = cardHead.children[1].children[0]
+    assert.equal(icon.tag, 'svg')
+    assert.equal(icon.props.width, 18)
+    assert.equal(icon.props.height, 18)
+    assert.equal(icon.props.viewBox, '0 0 20 20')
+    assert.equal(icon.props.fill, 'none')
+    assert.equal(icon.props.stroke, 'currentColor')
+    assert.equal(icon.props['aria-hidden'], 'true')
+    assert.equal(icon.props.focusable, 'false')
+    assert.equal(icon.props['data-dtt-glyph'], glyph)
+    assert.ok(icon.children.length >= 1)
+    assert.equal(card.children[1].props.className, 'dtt-stat-value')
+    assert.equal(card.children[1].children[0], value)
+    assert.equal(card.children[2].props.className, 'dtt-stat-detail')
+    assert.equal(card.children[2].children[0], detail)
+    assert.equal(card.children[3].props.className, 'dtt-stat-foot')
+    assert.equal(card.children[3].children[0], foot)
+  }
+  assertCard(stats.children[0], {
+    label: '今日 Token',
+    value: '1.2亿',
+    detail: '120,000,000 tokens',
+    foot: '较昨日 +113.3%',
+    glyph: 'coins',
+  })
+  assertCard(stats.children[1], {
+    label: '今日请求',
+    value: '40',
+    detail: '成功 38 · 失败 2',
+    foot: '较昨日 +100%',
+    glyph: 'pulse',
+  })
+  assertCard(stats.children[2], {
+    label: '今日成功率',
+    value: '95%',
+    detail: '成功 38 · 失败 2',
+    foot: '近 7 日 88.9%',
+    glyph: 'checkCircle',
+  })
+  assertCard(stats.children[3], {
+    label: '近 7 日 Token',
+    value: '237k',
+    detail: '共 237,000 tokens',
+    foot: '日均 33.9k tokens',
+    glyph: 'calendar',
+  })
 
-  // the near-7-days section: title + total row + details button + legend
-  const week = dialog.children[3]
+  // the near-7-days card: heading (title/subtitle switch), legend + switch
+  // button on the right, chart/empty vs details inside the body.
+  const week = dialog.children[2]
   assert.equal(week.tag, 'section')
   assert.match(week.props.className, /dtt-week/)
   const weekHead = week.children[0]
   assert.match(weekHead.props.className, /dtt-week-head/)
   const weekHeading = weekHead.children[0]
-  assert.equal(weekHeading.children[0].children[0], '近 7 日')
-  const weekTotal = weekHeading.children[1]
-  assert.match(weekTotal.props.className, /dtt-week-total/)
-  assert.equal(weekTotal.children[0], '合计 237k tokens · 27 次请求')
-  assert.equal(weekTotal.props.title, '近 7 日合计 237,000 tokens · 27 次请求')
-  assert.equal(weekTotal.props['aria-label'], '近 7 日合计 237,000 tokens · 27 次请求')
-  const detailsBtn = weekHead.children[1]
+  assert.match(weekHeading.props.className, /dtt-week-heading/)
+  assert.equal(weekHeading.children[0].props.className, 'dtt-week-title')
+  assert.equal(weekHeading.children[0].children[0], '近 7 日趋势')
+  assert.equal(weekHeading.children[1].props.className, 'dtt-week-subtitle')
+  assert.equal(weekHeading.children[1].children[0], 'Token 与请求次数按日汇总。悬停图表可查看单日详情，切到明细可看完整数值。')
+  const weekActions = weekHead.children[1]
+  assert.match(weekActions.props.className, /dtt-week-actions/)
+  assert.equal(weekActions.children.length, 2)
+  const legend = weekActions.children[0]
+  assert.match(legend.props.className, /dtt-legend/)
+  assert.equal(legend.children.length, 2)
+  assert.match(legend.children[0].props.className, /dtt-legend-item/)
+  assert.equal(legend.children[0].children[0].props.className, 'dtt-legend-swatch')
+  assert.equal(legend.children[0].children[1], 'Token（柱）')
+  assert.equal(legend.children[1].children[0].props.className, 'dtt-legend-line')
+  assert.equal(legend.children[1].children[1], '请求（线）')
+  const detailsBtn = weekActions.children[1]
   assert.equal(detailsBtn.tag, 'button')
   assert.equal(detailsBtn.props['aria-expanded'], false)
   assert.equal(detailsBtn.props['aria-controls'], 'dtt-week-body')
@@ -1165,7 +1308,6 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
     assert.ok(icon.children.length >= 1, 'the icon carries real geometry')
     assert.equal(JSON.stringify(button).includes('dtt-chevron'), false)
   }
-  // chart view: 「查看明细」on the left, a table icon on the right
   assertSwitchIcon(detailsBtn, 'table')
 
   const weekBody = week.children[1]
@@ -1175,21 +1317,8 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   const weekChart = weekBody.children[0]
   assert.match(weekChart.props.className, /dtt-week-chart/)
   assert.equal(weekChart.props.hidden, false)
-
-  // legend: swatch = Tokens (bars), line = requests (line)
-  const legend = weekChart.children[0]
-  assert.match(legend.props.className, /dtt-legend/)
-  assert.equal(legend.children.length, 2)
-  assert.match(legend.children[0].props.className, /dtt-legend-item/)
-  assert.equal(legend.children[0].children[0].props.className, 'dtt-legend-swatch')
-  assert.equal(legend.children[0].children[1], 'Tokens（柱）')
-  assert.equal(legend.children[1].children[0].props.className, 'dtt-legend-line')
-  assert.equal(legend.children[1].children[1], '请求数（线）')
-
-  // the chart container rides a canvas and the always-mounted tooltip:
-  // hidden (no visible class) while nothing hovers, so the first hover
-  // can fade the card in through the CSS transition
-  const chartBlock = weekChart.children[1]
+  assert.equal(weekChart.children.length, 1) // only the chart; legend moved to the head
+  const chartBlock = weekChart.children[0]
   assert.match(chartBlock.props.className, /dtt-chart/)
   assert.equal(typeof chartBlock.props.onPointerMove, 'function')
   assert.equal(typeof chartBlock.props.onPointerDown, 'function')
@@ -1205,21 +1334,25 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   // chart view by default: no details table anywhere in the dialog
   assert.equal(findTag(dialog, 'table').length, 0)
 
-  // switching to details hides the chart view (legend + chart stay mounted
-  // for the canvas lifecycle) and renders the card-wrapped table: 7 rows,
-  // newest (today) first, exact values, date text and today chip as
-  // separate nodes
+  // switching to details hides the chart view (canvas stays mounted), hides
+  // the legend, and renders the 6-column table with 7 days + tfoot total
   detailsBtn.props.onClick()
   const expandedTree = Modal()
   const expandedDialog = expandedTree.children[0]
-  assert.equal(expandedDialog.children.length, 5) // still no sibling details section
-  const expandedWeek = expandedDialog.children[3]
+  assert.equal(expandedDialog.children.length, 4)
+  const expandedWeek = expandedDialog.children[2]
+  const expandedWeekHeading = expandedWeek.children[0].children[0]
+  assert.equal(expandedWeekHeading.children[0].children[0], '每日明细')
+  assert.equal(expandedWeekHeading.children[1].children[0], '今天在最上方 · 按本地自然日统计')
+  const expandedActions = expandedWeek.children[0].children[1]
+  assert.equal(expandedActions.children.length, 1) // legend hidden, only the back button
+  assert.equal(expandedActions.children[0].props['aria-expanded'], true)
+  assert.equal(findTag(expandedActions, 'div').some((node) => node.props.className === 'dtt-legend'), false)
   const expandedWeekBody = expandedWeek.children[1]
   assert.equal(expandedWeekBody.props.id, 'dtt-week-body')
   const expandedChartView = expandedWeekBody.children[0]
   assert.equal(expandedChartView.props.hidden, true)
   assert.match(expandedChartView.props.className, /dtt-week-chart/)
-  assert.ok(findTag(expandedChartView, 'div').find((node) => node.props.className === 'dtt-legend'))
   assert.equal(findTag(expandedChartView, 'canvas').length, 1)
   const detailsCard = expandedWeekBody.children[1]
   assert.equal(detailsCard.props.className, 'dtt-details-card')
@@ -1227,11 +1360,15 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   assert.equal(detailsScroll.props.className, 'dtt-details-scroll')
   const table = detailsScroll.children[0]
   assert.equal(table.props.className, 'dtt-table')
+  const headerCells = findTag(table, 'thead')[0].children[0].children
+  assert.equal(headerCells.length, 6)
+  assert.deepEqual(headerCells.map((cell) => cell.children[0]), ['日期', 'Tokens', '请求', '成功', '失败', '成功率'])
   const bodyRows = findTag(table, 'tbody')[0].children
   assert.equal(bodyRows.length, 7)
   assert.deepEqual(bodyRows.map((row) => row.props.key), WEEK_DAYS.map((day) => day.date).reverse())
   for (const row of bodyRows) {
     assert.equal(row.tag, 'tr')
+    assert.equal(row.children.length, 6)
     assert.equal(row.props.onPointerEnter, undefined)
     assert.equal(row.props.onPointerLeave, undefined)
     assert.equal(row.props.role, undefined)
@@ -1244,30 +1381,42 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   assert.equal(bodyRows[0].children[0].children[0].children[0], '12-15')
   assert.equal(bodyRows[0].children[0].children[1].children[0], '今天')
   assert.equal(bodyRows[0].children[1].props.className, 'dtt-td-num dtt-td-tokens')
-  assert.deepEqual(bodyRows[0].children.slice(1).map((cell) => cell.children[0]), ['96,000', '10', '9', '1'])
+  assert.deepEqual(bodyRows[0].children.slice(1).map((cell) => cell.children[0]), ['96,000', '10', '9', '1', '90%'])
+  assert.equal(bodyRows[0].children[5].props.className, 'dtt-td-num dtt-td-rate')
   assert.match(bodyRows[0].children[4].props.className, /dtt-td-failure/)
   assert.doesNotMatch(bodyRows[0].children[4].props.className, /dtt-td-zero/)
   assert.equal(bodyRows[6].children[0].children.length, 1)
   assert.equal(bodyRows[6].children[0].children[0].props.className, 'dtt-td-date-text')
   assert.equal(bodyRows[6].children[0].children[0].children[0], '12-09')
-  assert.deepEqual(bodyRows[6].children.slice(1).map((cell) => cell.children[0]), ['0', '0', '0', '0'])
+  assert.deepEqual(bodyRows[6].children.slice(1).map((cell) => cell.children[0]), ['0', '0', '0', '0', '—'])
   assert.match(bodyRows[6].children[4].props.className, /dtt-td-zero/)
   assert.doesNotMatch(bodyRows[6].children[4].props.className, /dtt-td-failure/)
+  const tfoot = findTag(table, 'tfoot')
+  assert.equal(tfoot.length, 1)
+  const totalRow = tfoot[0].children[0]
+  assert.equal(totalRow.children.length, 6)
+  assert.equal(totalRow.children[0].tag, 'th')
+  assert.equal(totalRow.children[0].props.scope, 'row')
+  assert.equal(totalRow.children[0].children[0], '7 日合计')
+  assert.deepEqual(totalRow.children.slice(1).map((cell) => cell.children[0]), ['237,000', '27', '24', '3', '88.9%'])
+  assert.match(totalRow.children[4].props.className, /dtt-td-failure/)
   // the view switch button flips its label and state
-  const expandedBtn = expandedWeek.children[0].children[1]
+  const expandedBtn = expandedActions.children[0]
   assert.equal(expandedBtn.props['aria-expanded'], true)
   assert.equal(expandedBtn.props['aria-controls'], 'dtt-week-body')
   assert.equal(expandedBtn.children[0].children[0], '返回图表')
-  // details view: 「返回图表」on the left, a chart icon on the right
   assertSwitchIcon(expandedBtn, 'chart')
-  // switching back shows the chart view again and removes the table
+  // switching back shows the chart view and legend again, removes the table
   expandedBtn.props.onClick()
   const backTree = Modal()
-  const backWeekBody = backTree.children[0].children[3].children[1]
+  const backWeek = backTree.children[0].children[2]
+  const backWeekBody = backWeek.children[1]
   assert.equal(backWeekBody.children[0].props.hidden, false)
-  assert.equal(backWeekBody.children[0].children[0].props.className, 'dtt-legend')
   assert.equal(findTag(backTree, 'table').length, 0)
-  const backBtn = backTree.children[0].children[3].children[0].children[1]
+  const backActions = backWeek.children[0].children[1]
+  assert.equal(backActions.children.length, 2)
+  assert.ok(findTag(backActions, 'div').find((node) => node.props.className === 'dtt-legend'))
+  const backBtn = backActions.children[1]
   assert.equal(backBtn.props['aria-expanded'], false)
   assert.equal(backBtn.children[0].children[0], '查看明细')
   assertSwitchIcon(backBtn, 'table')
@@ -1280,27 +1429,28 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   }
   walk(tree)
   const joined = text.join('|')
-  assert.match(joined, /今日 · 2026-12-15/)
-  assert.match(joined, /今日用量仪表/)
-  assert.match(joined, /1\.2亿/) // compact hero number (strictly above 100M)
-  assert.match(joined, /120,000,000 tokens/) // exact value below
-  assert.match(joined, /40/) // total calls metric
-  assert.match(joined, /38/) // success metric
-  assert.match(joined, /×\s*2|×2|2/) // failure metric with the × marker
-  assert.match(joined, /成功率/)
-  assert.match(joined, /95%|95.0%|95/) // success rate text
+  assert.match(joined, /本机 · 最近 7 天/)
+  assert.match(joined, /用量统计/)
+  assert.match(joined, /汇总本机所有会话的模型调用与 Token 消耗/)
+  assert.match(joined, /今日 Token/)
+  assert.match(joined, /1\.2亿/) // compact card number (strictly above 100M)
+  assert.match(joined, /120,000,000 tokens/)
+  assert.match(joined, /今日请求/)
+  assert.match(joined, /今日成功率/)
+  assert.match(joined, /95%/)
+  assert.match(joined, /近 7 日 88\.9%/)
+  assert.match(joined, /日均 33\.9k tokens/)
   assert.match(joined, /标题生成计为 1 次成功请求，但不计 tokens、无失败记录/)
   assert.match(joined, /更新于 \d{2}:\d{2}:\d{2}/)
 
+  // the gauge canvas is gone: the chart is the only canvas, and the
+  // success rate is plain DOM text in the summary card
   const canvases = findTag(tree, 'canvas')
-  assert.equal(canvases.length, 2) // gauge + chart
+  assert.equal(canvases.length, 1)
   assert.equal(canvases.every((node) => node.props['aria-hidden'] === 'true'), true)
-  assert.deepEqual(canvases.map((node) => node.props.className), ['dtt-gauge-canvas', 'dtt-chart-canvas'])
-  // the success-rate percentage is DOM text: readable, not hidden
-  const centers = findTag(tree, 'div').filter((node) => node.props.className === 'dtt-gauge-center')
-  assert.equal(centers.length, 1)
-  assert.equal(centers[0].props['aria-hidden'], undefined)
-  assert.match(centers[0].children[0], /95|—/)
+  assert.deepEqual(canvases.map((node) => node.props.className), ['dtt-chart-canvas'])
+  assert.equal(findTag(tree, 'div').some((node) => node.props.className === 'dtt-gauge-center'), false)
+  assert.equal(JSON.stringify(tree).includes('dtt-gauge'), false)
 
   // overlay click closes, close button closes
   tree.props.onClick({ target: tree, currentTarget: tree })
@@ -1308,6 +1458,26 @@ test('modal: closed renders nothing; open renders the full dashboard with chart/
   openStore.toggle()
   header.children[1].props.onClick() // the close button
   assert.equal(openStore.getSnapshot(), false)
+})
+
+test('modal: summary card deltas show 昨日无用量 when yesterday is empty and guard missing days', async () => {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  const days = WEEK_DAYS.map((day) => ({ ...day }))
+  // make yesterday (2026-12-14) zero, keep today active
+  days[5] = { date: '2026-12-14', tokens: 0, calls: 0, success: 0, failure: 0 }
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 96000, calls: 10, success: 9, failure: 1, days },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const Modal = createModalComponent(modalDeps(store, openStore))
+  openStore.toggle()
+  const cards = findTag(Modal(), 'article')
+  assert.equal(cards.length, 4)
+  assert.equal(cards[0].children[3].children[0], '昨日无用量')
+  assert.equal(cards[1].children[3].children[0], '昨日无用量')
+  assert.equal(cards[2].children[1].children[0], '90%')
+  assert.equal(cards[3].children[3].children[0], '日均 27.4k tokens') // 192000 / 7 = 27428.57
 })
 
 test('modal: loading shows only the header plus the spinner placeholder with the exact text', async () => {
@@ -1386,30 +1556,43 @@ test('modal: a zero week shows the empty state and keeps the totals and details 
   const Modal = createModalComponent(modalDeps(store, openStore))
   openStore.toggle()
   const tree = Modal()
-  const week = tree.children[0].children[3]
+  const stats = tree.children[0].children[1]
+  assert.equal(stats.children[0].children[1].children[0], '0')
+  assert.equal(stats.children[0].children[3].children[0], '昨日无用量')
+  assert.equal(stats.children[1].children[3].children[0], '昨日无用量')
+  assert.equal(stats.children[2].children[1].children[0], '—')
+  assert.equal(stats.children[2].children[3].children[0], '近 7 日 —')
+  assert.equal(stats.children[3].children[1].children[0], '0')
+  assert.equal(stats.children[3].children[3].children[0], '日均 0 tokens')
+  const week = tree.children[0].children[2]
   const weekChart = week.children[1].children[0]
   assert.equal(weekChart.props.hidden, false)
-  const empty = weekChart.children[1]
+  const empty = weekChart.children[0]
   assert.match(empty.props.className, /dtt-empty-week/)
   assert.equal(empty.children[0], '近 7 日暂无数据')
   assert.equal(findTag(week, 'canvas').length, 0)
-  const weekTotal = week.children[0].children[0].children[1]
-  assert.equal(weekTotal.children[0], '合计 0 tokens · 0 次请求')
-  const zeroDetailsBtn = week.children[0].children[1]
+  const zeroActions = week.children[0].children[1]
+  assert.equal(zeroActions.children.length, 2)
+  const zeroDetailsBtn = zeroActions.children[1]
   assert.equal(zeroDetailsBtn.tag, 'button') // details button stays
   assert.equal(zeroDetailsBtn.children[1].props['data-dtt-icon'], 'table')
 
   // details view still works on a zero week: the empty state is hidden with
-  // the chart view and only the 7 zero rows show
-  week.children[0].children[1].props.onClick()
+  // the chart view and the 7 zero rows plus the tfoot total show
+  zeroDetailsBtn.props.onClick()
   const detailsTree = Modal()
-  const detailsWeek = detailsTree.children[0].children[3]
+  const detailsWeek = detailsTree.children[0].children[2]
   const detailsWeekBody = detailsWeek.children[1]
   assert.equal(detailsWeekBody.children[0].props.hidden, true)
   assert.ok(findTag(detailsWeekBody.children[0], 'div').find((node) => node.props.className === 'dtt-empty-week'))
-  assert.equal(detailsWeek.children[0].children[1].children[1].props['data-dtt-icon'], 'chart')
+  assert.equal(detailsWeek.children[0].children[1].children[0].children[1].props['data-dtt-icon'], 'chart')
   assert.equal(findTag(detailsWeekBody, 'table').length, 1)
-  assert.equal(findTag(detailsWeekBody, 'tbody')[0].children.length, 7)
+  const zeroRows = findTag(detailsWeekBody, 'tbody')[0].children
+  assert.equal(zeroRows.length, 7)
+  assert.equal(zeroRows[0].children[5].children[0], '—')
+  const zeroTotal = findTag(detailsWeekBody, 'tfoot')[0].children[0]
+  assert.equal(zeroTotal.children[0].children[0], '7 日合计')
+  assert.deepEqual(zeroTotal.children.slice(1).map((cell) => cell.children[0]), ['0', '0', '0', '0', '—'])
 })
 
 test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps to the nearest day', async () => {
@@ -1544,14 +1727,16 @@ test('modal: chart and details are mutually exclusive views; rows no longer driv
   const hoveredChart = Modal()
   assert.match(tooltipOf(hoveredChart).props.className, /dtt-tooltip-visible/)
 
-  // switching to details hides the chart view (legend + chart + tooltip)
-  // and drops the chart hover/tooltip state
+  // switching to details hides the chart view (chart + tooltip) and the
+  // header legend, and drops the chart hover/tooltip state
   detailsBtn.props.onClick()
   const detailsTree = Modal()
   const weekBody = findTag(detailsTree, 'div').find((node) => node.props.id === 'dtt-week-body')
   const chartView = weekBody.children[0]
   assert.equal(chartView.props.hidden, true)
-  assert.ok(findTag(chartView, 'div').find((node) => node.props.className === 'dtt-legend'))
+  assert.equal(findTag(chartView, 'div').some((node) => node.props.className === 'dtt-legend'), false)
+  const detailsActions = findTag(detailsTree, 'div').find((node) => node.props.className === 'dtt-week-actions')
+  assert.equal(detailsActions.children.length, 1) // only the back button; legend hidden
   assert.equal(findTag(chartView, 'canvas').length, 1)
   const detailsCard = weekBody.children[1]
   assert.equal(detailsCard.props.className, 'dtt-details-card')
@@ -1782,14 +1967,13 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     }
     const initial = render()
     runRenderEffects(initial, true)
-    // Let the gauge's open sweep finish before measuring the chart-only
-    // hover loop: the two animations own separate rAF handles.
-    assert.equal(rafCallbacks.size, 2, 'opening schedules the gauge sweep and the chart draw')
+    // Let the chart's open draw finish before measuring the hover loop.
+    assert.equal(rafCallbacks.size, 1, 'opening schedules only the chart draw (no gauge)')
     const openFrames = [...rafCallbacks.values()]
     rafCallbacks.clear()
     for (const frame of openFrames) frame(performance.now() + 2000)
-    assert.equal(rafCallbacks.size, 0, 'both open animations complete with no further frames')
-    assert.equal(resizeCallbacks.length, 1, 'one resize observer watches the mounted canvases')
+    assert.equal(rafCallbacks.size, 0, 'the open animation completes with no further frames')
+    assert.equal(resizeCallbacks.length, 1, 'one resize observer watches the chart canvas')
     const chartBlockNode = findTag(initial.tree, 'div').find((node) => node.props.className === 'dtt-chart')
     assert.ok(chartBlockNode, 'the chart pointer surface exists')
 
@@ -1819,7 +2003,7 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     }
     assert.equal(frames, 5)
     assert.equal(counts.getComputedStyle, 0, 'hover frames must reuse cached theme colors')
-    assert.equal(gaugeCanvas.state.clearRects, 0, 'hover frames must not repaint the gauge')
+    assert.equal(gaugeCanvas.state.clearRects, 0, 'there is no gauge canvas to repaint')
     assert.equal(chartCanvas.state.clearRects, 5, 'the chart still repaints each animation frame')
     assert.equal(chartCanvas.state.widthSets, 0, 'an unchanged canvas must keep its backing store')
     assert.equal(chartCanvas.state.heightSets, 0, 'an unchanged canvas must keep its backing store')
@@ -1864,7 +2048,8 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     const detailsWeekBody = findTag(expanded.tree, 'div').find((node) => node.props.id === 'dtt-week-body')
     const detailsChartView = detailsWeekBody.children[0]
     assert.equal(detailsChartView.props.hidden, true)
-    assert.ok(findTag(detailsChartView, 'div').find((node) => node.props.className === 'dtt-legend'))
+    const detailsActions = findTag(expanded.tree, 'div').find((node) => node.props.className === 'dtt-week-actions')
+    assert.equal(detailsActions.children.length, 1)
     const rows = findTag(expanded.tree, 'tbody')[0].children
     assert.equal(rows.length, 7)
     for (const row of rows) {
@@ -1893,11 +2078,11 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     assert.equal(drawGeometries.at(-1).height, 180)
     assert.ok(chartCanvas.state.clearRects > chartPaintsBeforeDetails, 'returning repaints the chart')
     assert.equal(drawOptions.at(-1).progress, 0, 'returning restarts the chart draw from zero')
-    assert.equal(rafCallbacks.size, 2, 'returning schedules the gauge sweep and the chart draw')
+    assert.equal(rafCallbacks.size, 1, 'returning schedules only the chart draw (no gauge)')
     const returnedFrames = [...rafCallbacks.values()]
     rafCallbacks.clear()
     for (const frame of returnedFrames) frame(performance.now() + 2000)
-    assert.equal(rafCallbacks.size, 0, 'both returned animations complete')
+    assert.equal(rafCallbacks.size, 0, 'the returned draw completes')
     assert.equal(drawOptions.at(-1).progress, 1, 'the returned chart draw ends at full progress')
     assert.equal(chartCanvas.state.widthSets, 1, 'the canvas backing store follows the remeasured width')
     const returnedWeekBody = findTag(returned.tree, 'div').find((node) => node.props.id === 'dtt-week-body')
@@ -1932,8 +2117,8 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     if (savedMatchMedia === undefined) delete globalThis.matchMedia
     else globalThis.matchMedia = savedMatchMedia
 
-    // A theme change invalidates the cached colors and repaints both
-    // canvases, but a one-off color read must not reallocate them either.
+    // A theme change invalidates the cached chart colors and repaints the
+    // chart, but a one-off color read must not reallocate its backing store.
     counts.getComputedStyle = 0
     gaugeCanvas.state.clearRects = 0
     chartCanvas.state.clearRects = 0
@@ -1941,7 +2126,7 @@ test('modal: hover animation frames reuse cached colors and repaint only the cha
     assert.equal(mutationCallbacks.length, 1)
     mutationCallbacks[0]()
     assert.equal(counts.getComputedStyle, 1, 'a theme change reads the tokens once')
-    assert.equal(gaugeCanvas.state.clearRects, 1, 'the gauge repaints on a theme change')
+    assert.equal(gaugeCanvas.state.clearRects, 0, 'the removed gauge is never painted')
     assert.equal(chartCanvas.state.clearRects, 1, 'the chart repaints on a theme change')
     assert.equal(chartCanvas.state.widthSets, 0, 'a repaint without resize keeps the backing store')
   } finally {
@@ -1981,10 +2166,13 @@ test('modal: stale note rides ready data; Esc closes and cleanup resets transien
   assert.match(text.join('|'), /数据可能不是最新/)
   // ready data still renders in full
   assert.match(text.join('|'), /近 7 日/)
-  assert.match(tree.children[0].children[1].props.className, /dtt-today/)
-  const staleCalls = tree.children[0].children[1].children[0].children[1]
-  assert.match(staleCalls.props.className, /dtt-calls-section/)
-  assert.equal(staleCalls.children[0].children[0], '调用次数')
+  assert.match(text.join('|'), /今日 Token/)
+  assert.match(text.join('|'), /今日请求/)
+  const staleStats = tree.children[0].children[1]
+  assert.equal(staleStats.props.className, 'dtt-stats')
+  assert.equal(staleStats.children.length, 4)
+  assert.equal(staleStats.children[1].children[0].children[0].children[0], '今日请求')
+  assert.equal(staleStats.children[1].children[1].children[0], '1')
 
   // Esc handling: a stub document captures the keydown listener
   const listeners = {}
@@ -2013,12 +2201,12 @@ test('modal: stale note rides ready data; Esc closes and cleanup resets transien
     const chartBlock = findTag(freshTree, 'div').find((node) => node.props.className === 'dtt-chart')
     chartBlock.props.onPointerMove({ offsetX: 200, currentTarget: { clientWidth: 320, clientHeight: 180 } })
     assert.match(findTag(freshModal(), 'div').find((node) => String(node.props.className).includes('dtt-tooltip')).props.className, /dtt-tooltip-visible/)
-    const detailsBtn = freshTree.children[0].children[3].children[0].children[1]
+    const detailsBtn = findTag(freshTree, 'button').find((node) => node.props['aria-controls'] === 'dtt-week-body')
     detailsBtn.props.onClick()
     const expandedFresh = freshModal()
     const expandedDialog = expandedFresh.children[0]
-    assert.equal(expandedDialog.children.length, 5)
-    const expandedWeekBody = expandedDialog.children[3].children[1]
+    assert.equal(expandedDialog.children.length, 4)
+    const expandedWeekBody = expandedDialog.children[2].children[1]
     assert.equal(expandedWeekBody.props.id, 'dtt-week-body')
     assert.equal(expandedWeekBody.children[0].props.hidden, true)
     assert.equal(findTag(expandedWeekBody, 'table').length, 1)
@@ -2163,170 +2351,7 @@ test('gauge: colors resolve from theme tokens through an injected reader', async
   assert.ok(colors.track && colors.text, 'track and text have fallbacks')
 })
 
-test('modal: the gauge sweep plays per open and per return from details; refresh, resize and theme changes keep it', async () => {
-  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
-  const store = createTodayTokensStore({
-    fetchImpl: fakeFetch([
-      { body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS } },
-      { body: { ok: true, date: '2026-12-15', tokens: 160, calls: 5, success: 4, failure: 1, days: WEEK_DAYS } },
-      { body: { ok: true, date: '2026-12-15', tokens: 200, calls: 6, success: 5, failure: 1, days: WEEK_DAYS } },
-    ]),
-  })
-  await store.refresh()
-  const openStore = makeOpenStore()
-  const env = createStatefulModalHarness(store, openStore)
-  try {
-    const base = performance.now()
-    openStore.toggle()
-    const opened = env.render()
-    env.runEffects(opened, true)
-    assert.ok(env.gaugeCalls.length >= 1, 'opening paints the gauge')
-    assert.equal(env.gaugeCalls[0].progress, 0, 'the sweep starts empty (track only)')
-    assert.ok(env.gaugeCalls.every((call) => call.progress < 1), 'no full ring before the animation advances')
-    assert.equal(env.gaugeCenter.textContent, '0%', 'the center percentage starts at 0%')
-    assert.equal(env.rafCallbacks.size, 2, 'opening schedules the gauge sweep and the chart draw')
-    const firstRafIds = [...env.rafCallbacks.keys()]
-    assert.equal(new Set(firstRafIds).size, 2, 'the gauge and chart own separate rAF handles')
-
-    // advance partway through the sweep
-    env.runRaf(base + 200)
-    const mid = env.gaugeCalls.at(-1).progress
-    assert.ok(mid > 0 && mid < 1, `mid-sweep progress is partial (got ${mid})`)
-    const initialRate = 3 / 4
-    assert.equal(
-      env.gaugeCenter.textContent,
-      `${Number((initialRate * 100 * mid).toFixed(1))}%`,
-      'mid-sweep percentage scales with the sweep progress',
-    )
-    assert.equal(env.rafCallbacks.size, 2, 'both animations keep one frame scheduled mid-sweep')
-    const nextRafIds = [...env.rafCallbacks.keys()]
-    assert.ok(nextRafIds.every((id) => !firstRafIds.includes(id)), 'each frame schedules a fresh handle')
-
-    // a polling snapshot refresh mid-sweep repaints at the live progress
-    // and must not restart the sweep or schedule a second frame loop
-    const callsBeforeRefresh = env.gaugeCalls.length
-    await store.refresh()
-    const refreshed = env.render()
-    env.runEffects(refreshed)
-    assert.ok(env.gaugeCalls.length > callsBeforeRefresh, 'the refresh repaints the gauge')
-    assert.ok(
-      env.gaugeCalls.slice(callsBeforeRefresh).every((call) => call.progress === mid),
-      'refresh repaints at the live progress instead of restarting at 0',
-    )
-    assert.equal(
-      env.gaugeCenter.textContent,
-      `${Number((4 / 5 * 100 * mid).toFixed(1))}%`,
-      'a refresh mid-sweep scales the new rate by the live progress, never jumping to the final value',
-    )
-    assert.equal(env.rafCallbacks.size, 2, 'refresh does not schedule a second gauge sweep')
-    assert.deepEqual([...env.rafCallbacks.keys()], nextRafIds, 'the original frame handles stay owned by the animations')
-
-    // finish the sweep: the final frame paints progress 1 and stops
-    env.runRaf(base + 1200)
-    assert.equal(env.gaugeCalls.at(-1).progress, 1, 'the sweep ends at full progress')
-    assert.equal(env.gaugeCenter.textContent, '80%', 'the completed sweep shows the final percentage')
-    assert.equal(env.rafCallbacks.size, 0, 'no frame remains after the sweep completes')
-
-    // a later polling refresh (rate changed) still does not replay it
-    const callsBeforeLaterRefresh = env.gaugeCalls.length
-    await store.refresh()
-    const laterRefresh = env.render()
-    env.runEffects(laterRefresh)
-    assert.ok(env.gaugeCalls.length > callsBeforeLaterRefresh)
-    assert.ok(env.gaugeCalls.slice(callsBeforeLaterRefresh).every((call) => call.progress === 1))
-    assert.equal(env.gaugeCenter.textContent, '83.3%', 'a completed sweep keeps showing the full new rate')
-    assert.equal(env.rafCallbacks.size, 0, 'a completed sweep is not restarted by polling')
-
-    // entering the details view keeps the visible gauge done (no replay)
-    const detailsBtn = findTag(laterRefresh.tree, 'button')
-      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
-    assert.ok(detailsBtn)
-    const callsBeforeDetails = env.gaugeCalls.length
-    detailsBtn.props.onClick()
-    const detailsTree = env.render()
-    env.runEffects(detailsTree)
-    assert.ok(env.gaugeCalls.length > callsBeforeDetails)
-    assert.ok(env.gaugeCalls.slice(callsBeforeDetails).every((call) => call.progress === 1))
-    assert.equal(env.gaugeCenter.textContent, '83.3%', 'entering details leaves the percentage at the final value')
-    assert.equal(env.rafCallbacks.size, 0, 'entering details does not replay the sweep')
-
-    // returning to the chart replays the gauge sweep from 0 alongside the chart draw
-    const backBtn = findTag(detailsTree.tree, 'button')
-      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
-    assert.ok(backBtn)
-    const callsBeforeBack = env.gaugeCalls.length
-    backBtn.props.onClick()
-    const backTree = env.render()
-    env.runEffects(backTree)
-    assert.ok(env.gaugeCalls.length > callsBeforeBack)
-    assert.equal(env.gaugeCalls.at(-1).progress, 0, 'returning restarts the gauge sweep from empty')
-    assert.equal(env.gaugeCenter.textContent, '0%', 'returning resets the percentage to 0%')
-    assert.equal(env.rafCallbacks.size, 2, 'returning schedules the gauge sweep and the chart draw')
-    env.runRaf(performance.now() + 1200)
-    assert.equal(env.gaugeCalls.at(-1).progress, 1, 'the replayed gauge sweep reaches full progress')
-    assert.equal(env.gaugeCenter.textContent, '83.3%', 'the replayed sweep returns to the final percentage')
-    assert.equal(env.rafCallbacks.size, 0, 'both returned animations complete with no leftover frame')
-
-    // resize and theme-change repaints keep the finished state
-    const callsBeforeResize = env.gaugeCalls.length
-    env.resizeCallbacks[0]()
-    assert.ok(env.gaugeCalls.length > callsBeforeResize)
-    assert.equal(env.gaugeCalls.at(-1).progress, 1)
-    assert.equal(env.rafCallbacks.size, 0, 'resize does not replay the sweep')
-    const callsBeforeTheme = env.gaugeCalls.length
-    env.mutationCallbacks[0]()
-    assert.ok(env.gaugeCalls.length > callsBeforeTheme)
-    assert.equal(env.gaugeCalls.at(-1).progress, 1)
-    assert.equal(env.rafCallbacks.size, 0, 'theme change does not replay the sweep')
-
-    // closing ends the open cycle; reopening plays the sweep again
-    openStore.close()
-    const closed = env.render()
-    env.runEffects(closed)
-    const base2 = performance.now()
-    openStore.toggle()
-    const reopened = env.render()
-    env.runEffects(reopened)
-    assert.equal(env.rafCallbacks.size, 2, 'reopening starts a fresh gauge sweep and chart draw')
-    assert.equal(env.gaugeCalls.at(-1).progress, 0, 'the fresh sweep restarts from empty')
-    assert.equal(env.gaugeCenter.textContent, '0%', 'the reopened sweep shows 0%')
-    env.runRaf(base2 + 200)
-    assert.ok(env.gaugeCalls.at(-1).progress > 0 && env.gaugeCalls.at(-1).progress < 1)
-    assert.equal(
-      env.gaugeCenter.textContent,
-      `${Number((5 / 6 * 100 * env.gaugeCalls.at(-1).progress).toFixed(1))}%`,
-      'the reopened sweep percentage follows the live progress',
-    )
-
-    // closing mid-sweep cancels the in-flight gauge and chart frames
-    const activeIds = [...env.rafCallbacks.keys()]
-    assert.equal(activeIds.length, 2)
-    openStore.close()
-    const closedMid = env.render()
-    env.runEffects(closedMid)
-    assert.equal(env.rafCallbacks.size, 0, 'closing cancels the in-flight gauge and chart frames')
-    for (const activeId of activeIds) {
-      assert.ok(env.canceledRaf.includes(activeId), 'every rAF handle is cancelled on close')
-    }
-
-    // reopening after a cancelled sweep still animates from 0 to 1
-    const base3 = performance.now()
-    openStore.toggle()
-    const reopenedAgain = env.render()
-    env.runEffects(reopenedAgain)
-    assert.equal(env.rafCallbacks.size, 2, 'reopening after a cancelled sweep starts again')
-    assert.equal(env.gaugeCalls.at(-1).progress, 0)
-    assert.equal(env.gaugeCenter.textContent, '0%')
-    env.runRaf(base3 + 1200)
-    assert.equal(env.gaugeCalls.at(-1).progress, 1)
-    assert.equal(env.gaugeCenter.textContent, '83.3%')
-    assert.equal(env.rafCallbacks.size, 0)
-  } finally {
-    env.restore()
-  }
-})
-
-test('modal: a loading open starts the gauge sweep only when ready data paints', async () => {
+test('modal: a loading open starts the chart draw only when ready data paints', async () => {
   const store = readyStore({
     body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS },
   })
@@ -2336,25 +2361,20 @@ test('modal: a loading open starts the gauge sweep only when ready data paints',
     openStore.toggle()
     const loading = env.render()
     env.runEffects(loading, true)
-    assert.equal(findTag(loading.tree, 'canvas').length, 0, 'loading renders no gauge canvas')
-    assert.equal(env.gaugeCalls.length, 0, 'the gauge is not drawn while loading')
-    assert.equal(env.rafCallbacks.size, 0, 'no gauge animation is scheduled while loading')
-    assert.equal(env.gaugeCenter.textContent, '', 'no gauge center exists while loading (null rate is safe)')
+    assert.equal(findTag(loading.tree, 'canvas').length, 0, 'loading renders no canvas')
+    assert.equal(env.gaugeCalls.length, 0, 'there is no gauge to draw')
+    assert.equal(env.rafCallbacks.size, 0, 'no animation is scheduled while loading')
 
     await store.refresh()
     const base = performance.now()
     const ready = env.render()
     env.runEffects(ready)
-    assert.ok(findTag(ready.tree, 'canvas').length >= 2, 'ready data mounts the gauge and chart canvases')
-    assert.ok(env.gaugeCalls.length >= 1, 'ready data paints the gauge')
-    assert.equal(env.gaugeCalls[0].progress, 0, 'the sweep starts from empty when the data arrives')
-    assert.equal(env.gaugeCenter.textContent, '0%', 'the center percentage starts at 0% when data arrives')
+    assert.equal(findTag(ready.tree, 'canvas').length, 1, 'ready data mounts only the chart canvas')
+    assert.equal(env.gaugeCalls.length, 0, 'the removed gauge is never drawn')
     assert.ok(env.chartCalls.length >= 1, 'ready data paints the chart')
-    assert.ok(env.chartCalls.every((call) => call.options.progress === 0), 'the chart draw starts empty too')
-    assert.equal(env.rafCallbacks.size, 2, 'data arrival schedules the gauge sweep and the chart draw')
+    assert.ok(env.chartCalls.every((call) => call.options.progress === 0), 'the chart draw starts empty')
+    assert.equal(env.rafCallbacks.size, 1, 'data arrival schedules only the chart draw')
     env.runRaf(base + 1200)
-    assert.equal(env.gaugeCalls.at(-1).progress, 1)
-    assert.equal(env.gaugeCenter.textContent, '75%')
     assert.equal(env.chartCalls.at(-1).options.progress, 1)
     assert.equal(env.rafCallbacks.size, 0)
   } finally {
@@ -2362,7 +2382,7 @@ test('modal: a loading open starts the gauge sweep only when ready data paints',
   }
 })
 
-test('modal: reduced motion and a missing rAF paint the final gauge without scheduling frames', async () => {
+test('modal: reduced motion and a missing rAF paint the final chart without scheduling frames', async () => {
   const store = readyStore({
     body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS },
   })
@@ -2374,10 +2394,8 @@ test('modal: reduced motion and a missing rAF paint the final gauge without sche
     openStore.toggle()
     const opened = env.render()
     env.runEffects(opened, true)
-    assert.equal(env.rafCallbacks.size, 0, 'reduced motion schedules no gauge frame')
-    assert.ok(env.gaugeCalls.length >= 1)
-    assert.ok(env.gaugeCalls.every((call) => call.progress === 1), 'reduced motion paints the final arcs directly')
-    assert.equal(env.gaugeCenter.textContent, '75%', 'reduced motion shows the final percentage directly')
+    assert.equal(env.rafCallbacks.size, 0, 'reduced motion schedules no chart frame')
+    assert.equal(env.gaugeCalls.length, 0, 'there is no gauge to paint')
     assert.ok(env.chartCalls.length >= 1)
     assert.ok(env.chartCalls.every((call) => call.options.progress === 1), 'reduced motion paints the final chart directly')
     openStore.close()
@@ -2390,10 +2408,8 @@ test('modal: reduced motion and a missing rAF paint the final gauge without sche
     openStore.toggle()
     const reopened = env.render()
     env.runEffects(reopened)
-    assert.equal(env.rafCallbacks.size, 0, 'a missing rAF schedules no gauge frame')
-    assert.ok(env.gaugeCalls.length >= 1)
-    assert.ok(env.gaugeCalls.every((call) => call.progress === 1), 'a missing rAF paints the final arcs directly')
-    assert.equal(env.gaugeCenter.textContent, '75%', 'a missing rAF shows the final percentage directly')
+    assert.equal(env.rafCallbacks.size, 0, 'a missing rAF schedules no chart frame')
+    assert.equal(env.gaugeCalls.length, 0, 'there is no gauge to paint')
     assert.ok(env.chartCalls.length >= 1)
     assert.ok(env.chartCalls.every((call) => call.options.progress === 1), 'a missing rAF paints the final chart directly')
   } finally {
@@ -2420,17 +2436,16 @@ test('modal: the chart draw plays on open, follows live progress on refresh, and
     env.runEffects(opened, true)
     assert.ok(env.chartCalls.length >= 1, 'opening paints the chart')
     assert.ok(env.chartCalls.every((call) => call.options.progress === 0), 'the chart draw starts empty on open')
-    assert.equal(env.rafCallbacks.size, 2, 'opening schedules the gauge sweep and the chart draw')
+    assert.equal(env.rafCallbacks.size, 1, 'opening schedules only the chart draw')
     const firstIds = [...env.rafCallbacks.keys()]
-    assert.equal(new Set(firstIds).size, 2, 'the chart draw owns its own rAF handle')
+    assert.equal(new Set(firstIds).size, 1, 'the chart draw owns its rAF handle')
 
-    // advance partway: both animations are mid-flight with distinct handles
+    // advance partway: the draw is mid-flight
     env.runRaf(base + 350)
     const chartMid = env.chartCalls.at(-1).options.progress
-    const gaugeMid = env.gaugeCalls.at(-1).progress
     assert.ok(chartMid > 0 && chartMid < 1, `mid-draw progress is partial (got ${chartMid})`)
-    assert.ok(gaugeMid > 0 && gaugeMid < 1, 'the gauge sweep is also mid-flight')
-    assert.equal(env.rafCallbacks.size, 2, 'both animations keep one frame scheduled mid-draw')
+    assert.equal(env.gaugeCalls.length, 0, 'no gauge animation runs')
+    assert.equal(env.rafCallbacks.size, 1, 'the draw keeps one frame scheduled mid-draw')
     const runningIds = [...env.rafCallbacks.keys()]
     assert.ok(runningIds.every((id) => !firstIds.includes(id)), 'each frame schedules a fresh handle')
 
@@ -2463,11 +2478,10 @@ test('modal: the chart draw plays on open, follows live progress on refresh, and
       'the hover repaint keeps the live draw progress (never jumps to 0 or 1)',
     )
 
-    // finish both animations: the final frame paints 1 and stops
+    // finish the animation: the final frame paints 1 and stops
     env.runRaf(base + 1200)
     assert.equal(env.chartCalls.at(-1).options.progress, 1, 'the chart draw ends at full progress')
-    assert.equal(env.gaugeCalls.at(-1).progress, 1, 'the gauge sweep also ends at 1')
-    assert.equal(env.rafCallbacks.size, 0, 'no frame remains after both animations complete')
+    assert.equal(env.rafCallbacks.size, 0, 'no frame remains after the draw completes')
 
     // a later polling refresh keeps the finished chart at 1, no new frames
     const beforeLater = env.chartCalls.length
@@ -2506,75 +2520,46 @@ test('modal: returning from details replays the chart draw from zero; closing ca
     openStore.toggle()
     const opened = env.render()
     env.runEffects(opened, true)
-    assert.equal(env.rafCallbacks.size, 2)
+    assert.equal(env.rafCallbacks.size, 1)
 
-    // advance to 300ms: both the 1000ms gauge sweep and the 900ms chart
-    // draw are mid-flight, each owning its own frame
+    // advance to 300ms: the 900ms chart draw is mid-flight
     env.runRaf(base + 300)
-    const gaugeBeforeDetails = env.gaugeCalls.at(-1).progress
     const chartMid = env.chartCalls.at(-1).options.progress
-    assert.ok(gaugeBeforeDetails > 0 && gaugeBeforeDetails < 1, 'the gauge sweep is mid-flight')
     assert.ok(chartMid > 0 && chartMid < 1, 'the chart draw is mid-flight')
-    assert.equal(env.rafCallbacks.size, 2, 'both animations have a frame scheduled')
+    assert.equal(env.rafCallbacks.size, 1, 'the chart draw has a frame scheduled')
     const activeBeforeDetails = [...env.rafCallbacks.keys()]
 
     const detailsBtn = findTag(opened.tree, 'button')
       .find((node) => node.props['aria-controls'] === 'dtt-week-body')
     assert.ok(detailsBtn)
-    const gaugeCallsBeforeDetails = env.gaugeCalls.length
     const chartCallsBeforeDetails = env.chartCalls.length
     detailsBtn.props.onClick()
-    assert.equal(env.rafCallbacks.size, 1, 'entering details cancels only the in-flight chart draw frame')
-    assert.equal(activeBeforeDetails.filter((id) => env.canceledRaf.includes(id)).length, 1, 'exactly the chart rAF handle is cancelled')
-    const remainingGaugeId = [...env.rafCallbacks.keys()][0]
-    assert.ok(activeBeforeDetails.includes(remainingGaugeId))
+    assert.equal(env.rafCallbacks.size, 0, 'entering details cancels the in-flight chart draw frame')
+    assert.equal(activeBeforeDetails.filter((id) => env.canceledRaf.includes(id)).length, 1, 'the chart rAF handle is cancelled')
     const details = env.render()
     env.runEffects(details)
     assert.equal(env.chartCalls.length, chartCallsBeforeDetails, 'the hidden details view draws no chart')
-    assert.ok(env.gaugeCalls.length >= gaugeCallsBeforeDetails)
-    assert.ok(
-      env.gaugeCalls.slice(gaugeCallsBeforeDetails).every((call) => call.progress === gaugeBeforeDetails),
-      'entering details leaves the gauge at its live progress (no reset, no replay)',
-    )
-    assert.equal(env.gaugeCalls.at(-1).progress, gaugeBeforeDetails)
-    assert.equal(
-      env.gaugeCenter.textContent,
-      `${Number((3 / 4 * 100 * gaugeBeforeDetails).toFixed(1))}%`,
-      'the visible gauge percentage keeps its live value in the details view',
-    )
-    assert.equal(env.rafCallbacks.size, 1, 'the gauge frame keeps running while the chart is hidden')
-    assert.equal([...env.rafCallbacks.keys()][0], remainingGaugeId, 'the gauge rAF handle is untouched')
+    assert.equal(env.rafCallbacks.size, 0, 'nothing keeps animating while the chart is hidden')
 
-    // returning to the chart replays the draw from zero alongside the gauge sweep
+    // returning to the chart replays the draw from zero
     const backBtn = findTag(details.tree, 'button')
       .find((node) => node.props['aria-controls'] === 'dtt-week-body')
     assert.ok(backBtn)
     const backBase = performance.now()
-    const gaugeCallsBeforeBack = env.gaugeCalls.length
     backBtn.props.onClick()
     const returned = env.render()
     env.runEffects(returned)
     assert.equal(env.chartCalls.at(-1).options.progress, 0, 'returning restarts the chart draw from zero')
-    assert.equal(env.rafCallbacks.size, 2, 'returning schedules the chart draw and the gauge sweep')
-    assert.equal(env.gaugeCalls.at(-1).progress, 0, 'returning restarts the gauge sweep from zero')
-    assert.equal(env.gaugeCenter.textContent, '0%', 'returning resets the gauge percentage to 0%')
-    assert.ok(env.canceledRaf.includes(remainingGaugeId), 'returning cancels the old in-flight gauge frame before restarting')
-    assert.ok(
-      env.gaugeCalls.slice(gaugeCallsBeforeBack).every((call) => call.progress < 1),
-      'returning replays the gauge from the start',
-    )
+    assert.equal(env.rafCallbacks.size, 1, 'returning schedules the chart draw')
     env.runRaf(backBase + 450)
     const returnedMid = env.chartCalls.at(-1).options.progress
     assert.ok(returnedMid > 0.5 && returnedMid < 1, 'the returned draw advances partway')
-    assert.ok(env.gaugeCalls.at(-1).progress > 0 && env.gaugeCalls.at(-1).progress < 1, 'the replayed gauge advances partway')
-    assert.equal(env.rafCallbacks.size, 2, 'both replayed animations keep a frame scheduled')
+    assert.equal(env.rafCallbacks.size, 1, 'the replayed animation keeps a frame scheduled')
     env.runRaf(backBase + 1200)
     assert.equal(env.chartCalls.at(-1).options.progress, 1, 'the returned draw ends at full progress')
-    assert.equal(env.gaugeCalls.at(-1).progress, 1, 'the replayed gauge ends at full progress')
-    assert.equal(env.gaugeCenter.textContent, '75%', 'the returned gauge ends at the final percentage')
     assert.equal(env.rafCallbacks.size, 0)
 
-    // closing and reopening starts a fresh draw alongside the gauge
+    // closing and reopening starts a fresh draw
     openStore.close()
     const closed = env.render()
     env.runEffects(closed)
@@ -2583,17 +2568,17 @@ test('modal: returning from details replays the chart draw from zero; closing ca
     const reopened = env.render()
     env.runEffects(reopened)
     assert.equal(env.chartCalls.at(-1).options.progress, 0, 'reopening restarts the chart draw from zero')
-    assert.equal(env.rafCallbacks.size, 2, 'reopening schedules both the gauge sweep and the chart draw')
+    assert.equal(env.rafCallbacks.size, 1, 'reopening schedules the chart draw')
 
-    // closing mid-draw cancels both frames and leaves nothing scheduled
+    // closing mid-draw cancels the frame and leaves nothing scheduled
     env.runRaf(reopenBase + 300)
-    assert.equal(env.rafCallbacks.size, 2)
+    assert.equal(env.rafCallbacks.size, 1)
     assert.ok(env.chartCalls.at(-1).options.progress > 0 && env.chartCalls.at(-1).options.progress < 1)
     const activeIds = [...env.rafCallbacks.keys()]
     openStore.close()
     const closedMid = env.render()
     env.runEffects(closedMid)
-    assert.equal(env.rafCallbacks.size, 0, 'closing cancels the in-flight chart draw and gauge frames')
+    assert.equal(env.rafCallbacks.size, 0, 'closing cancels the in-flight chart draw frame')
     for (const id of activeIds) {
       assert.ok(env.canceledRaf.includes(id), 'the in-flight handles are cancelled on close')
     }
@@ -2603,7 +2588,7 @@ test('modal: returning from details replays the chart draw from zero; closing ca
     const reopenedAgain = env.render()
     env.runEffects(reopenedAgain)
     assert.equal(env.chartCalls.at(-1).options.progress, 0, 'reopening after a cancelled draw starts from zero')
-    assert.equal(env.rafCallbacks.size, 2)
+    assert.equal(env.rafCallbacks.size, 1)
     env.runRaf(performance.now() + 1200)
     assert.equal(env.chartCalls.at(-1).options.progress, 1)
     assert.equal(env.rafCallbacks.size, 0)
@@ -2624,12 +2609,11 @@ test('modal: the all-zero week schedules no chart draw animation', async () => {
     openStore.toggle()
     const opened = env.render()
     env.runEffects(opened, true)
-    assert.equal(findTag(opened.tree, 'canvas').length, 1, 'the zero week renders only the gauge canvas')
-    assert.equal(env.gaugeCenter.textContent, '—', 'a null success rate keeps the dash instead of a percentage')
+    assert.equal(findTag(opened.tree, 'canvas').length, 0, 'the zero week renders no canvas at all')
+    assert.equal(findTag(opened.tree, 'article')[2].children[1].children[0], '—', 'a null success rate keeps the dash')
     assert.equal(env.chartCalls.length, 0, 'the zero week has no chart canvas to draw')
-    assert.equal(env.rafCallbacks.size, 1, 'only the gauge sweep is scheduled; no meaningless chart frame')
+    assert.equal(env.rafCallbacks.size, 0, 'no meaningless chart frame is scheduled')
     env.runRaf(base + 1200)
-    assert.equal(env.gaugeCenter.textContent, '—', 'the dash survives the completed sweep')
     assert.equal(env.rafCallbacks.size, 0)
     assert.equal(env.chartCalls.length, 0)
   } finally {
@@ -2650,8 +2634,7 @@ test('modal: reduced motion returning from details paints the final chart with n
     const opened = env.render()
     env.runEffects(opened, true)
     assert.equal(env.rafCallbacks.size, 0, 'reduced motion schedules no chart frame on open')
-    assert.ok(env.gaugeCalls.every((call) => call.progress === 1), 'reduced motion paints the final gauge directly')
-    assert.equal(env.gaugeCenter.textContent, '75%', 'reduced motion opens on the final percentage')
+    assert.equal(env.gaugeCalls.length, 0, 'there is no gauge to paint')
     assert.ok(env.chartCalls.length >= 1)
     assert.ok(env.chartCalls.every((call) => call.options.progress === 1))
     const detailsBtn = findTag(opened.tree, 'button')
@@ -2662,254 +2645,12 @@ test('modal: reduced motion returning from details paints the final chart with n
     const backBtn = findTag(details.tree, 'button')
       .find((node) => node.props['aria-controls'] === 'dtt-week-body')
     const beforeBack = env.chartCalls.length
-    const gaugeBeforeBack = env.gaugeCalls.length
     backBtn.props.onClick()
     const returned = env.render()
     env.runEffects(returned)
     assert.ok(env.chartCalls.length > beforeBack, 'returning repaints the chart')
     assert.ok(env.chartCalls.slice(beforeBack).every((call) => call.options.progress === 1), 'returning paints the final chart directly')
-    assert.ok(env.gaugeCalls.length > gaugeBeforeBack, 'returning repaints the gauge')
-    assert.ok(env.gaugeCalls.slice(gaugeBeforeBack).every((call) => call.progress === 1), 'returning paints the final gauge directly')
-    assert.equal(env.gaugeCenter.textContent, '75%', 'returning under reduced motion keeps the final percentage')
     assert.equal(env.rafCallbacks.size, 0, 'returning under reduced motion schedules no frame')
-  } finally {
-    env.restore()
-  }
-})
-
-test('modal: the gauge center percentage grows from 0% to 99.8% and stays in sync across refresh and return', async () => {
-  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
-  const body = (success, failure, tokens = 100) => ({
-    body: { ok: true, date: '2026-12-15', tokens, calls: success + failure, success, failure, days: WEEK_DAYS },
-  })
-  const store = createTodayTokensStore({
-    fetchImpl: fakeFetch([
-      body(999, 2), // 999 / 1001 ≈ 99.8%
-      body(999, 2, 101), // mid-draw refresh changes tokens, keeps the same rate
-      body(3, 0), // 100%
-      body(0, 3), // 0%
-    ]),
-  })
-  await store.refresh()
-  const openStore = makeOpenStore()
-  const env = createStatefulModalHarness(store, openStore)
-  try {
-    const rate = 999 / 1001
-    const expected = (progress) => `${Number((rate * 100 * progress).toFixed(1))}%`
-    const base = performance.now()
-    openStore.toggle()
-    const opened = env.render()
-    env.runEffects(opened, true)
-    assert.equal(env.gaugeCenter.textContent, '0%', 'the open starts the center at 0%')
-    assert.equal(env.rafCallbacks.size, 2, 'the gauge and chart frames are independent')
-
-    // mid-sweep: the text equals the rate scaled by the live gauge progress
-    env.runRaf(base + 325)
-    const mid = env.gaugeCalls.at(-1).progress
-    assert.ok(mid > 0 && mid < 1, 'the gauge is mid-sweep')
-    assert.equal(env.gaugeCenter.textContent, expected(mid), 'mid-sweep percentage follows the eased progress')
-    assert.notEqual(env.gaugeCenter.textContent, '99.8%')
-
-    // a polling refresh mid-sweep repaints the live percentage, not the final one
-    const beforeRefresh = env.gaugeCalls.length
-    await store.refresh()
-    const refreshed = env.render()
-    env.runEffects(refreshed)
-    assert.ok(env.gaugeCalls.length > beforeRefresh)
-    assert.ok(env.gaugeCalls.slice(beforeRefresh).every((call) => call.progress === mid))
-    assert.equal(env.gaugeCenter.textContent, expected(mid), 'refresh keeps the live percentage')
-    assert.equal(env.rafCallbacks.size, 2, 'refresh does not schedule another gauge or chart frame')
-
-    // completion: exactly the existing rateText value
-    env.runRaf(base + 1200)
-    assert.equal(env.gaugeCalls.at(-1).progress, 1)
-    assert.equal(env.gaugeCenter.textContent, '99.8%', 'the completed gauge shows 99.8%')
-    assert.equal(env.chartCalls.at(-1).options.progress, 1)
-    assert.equal(env.rafCallbacks.size, 0)
-
-    // entering details keeps the visible gauge at its final percentage
-    const detailsBtn = findTag(refreshed.tree, 'button')
-      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
-    detailsBtn.props.onClick()
-    const details = env.render()
-    env.runEffects(details)
-    assert.equal(env.gaugeCenter.textContent, '99.8%', 'entering details does not reset the visible gauge')
-
-    // returning replays the gauge and its percentage from 0%
-    const backBtn = findTag(details.tree, 'button')
-      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
-    const backBase = performance.now()
-    backBtn.props.onClick()
-    const returned = env.render()
-    env.runEffects(returned)
-    assert.equal(env.gaugeCenter.textContent, '0%', 'returning restarts the percentage at 0%')
-    assert.equal(env.rafCallbacks.size, 2, 'returning schedules both gauge and chart frames')
-    env.runRaf(backBase + 325)
-    const returnedMid = env.gaugeCalls.at(-1).progress
-    assert.ok(returnedMid > 0 && returnedMid < 1)
-    assert.equal(env.gaugeCenter.textContent, expected(returnedMid), 'the returned percentage grows with progress')
-    env.runRaf(backBase + 1200)
-    assert.equal(env.gaugeCenter.textContent, '99.8%', 'the returned gauge ends at 99.8%')
-    assert.equal(env.rafCallbacks.size, 0)
-
-    // close, fetch a 100% day, reopen: the sweep still starts at 0% and ends at 100%
-    openStore.close()
-    const closed = env.render()
-    env.runEffects(closed)
-    await store.refresh()
-    const reopenBase = performance.now()
-    openStore.toggle()
-    const reopened = env.render()
-    env.runEffects(reopened)
-    assert.equal(env.gaugeCenter.textContent, '0%', 'a 100% gauge still starts at 0%')
-    const reopenedCenter = findTag(reopened.tree, 'div')
-      .find((node) => node.props.className === 'dtt-gauge-center')
-    assert.equal(reopenedCenter.children[0], '100%', 'the static JSX rateText already matches 100%')
-    env.runRaf(reopenBase + 1200)
-    assert.equal(env.gaugeCenter.textContent, '100%', 'rate 1 ends at 100% exactly like rateText')
-
-    // close, fetch a 0% day, reopen: 0% throughout, matching rateText
-    openStore.close()
-    const closedAgain = env.render()
-    env.runEffects(closedAgain)
-    await store.refresh()
-    const zeroBase = performance.now()
-    openStore.toggle()
-    const reopenedZero = env.render()
-    env.runEffects(reopenedZero)
-    assert.equal(env.gaugeCenter.textContent, '0%')
-    const zeroCenter = findTag(reopenedZero.tree, 'div')
-      .find((node) => node.props.className === 'dtt-gauge-center')
-    assert.equal(zeroCenter.children[0], '0%', 'the static JSX rateText matches 0%')
-    env.runRaf(zeroBase + 325)
-    assert.equal(env.gaugeCenter.textContent, '0%', 'a zero rate stays at 0% mid-sweep')
-    env.runRaf(zeroBase + 1200)
-    assert.equal(env.gaugeCenter.textContent, '0%', 'a zero rate ends at 0%')
-    assert.equal(env.rafCallbacks.size, 0)
-  } finally {
-    env.restore()
-  }
-})
-
-test('modal: the gauge center updates an existing Text node in place and skips identical writes', async () => {
-  const store = readyStore({
-    body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS },
-  })
-  await store.refresh()
-  const openStore = makeOpenStore()
-  let data = '75%'
-  const writes = { data: 0, textContent: 0 }
-  const textNode = {
-    nodeType: 3,
-    get data() { return data },
-    set data(value) { data = String(value); writes.data += 1 },
-  }
-  const gaugeCenter = {
-    firstChild: textNode,
-    get textContent() { return data },
-    set textContent(value) { writes.textContent += 1; data = String(value) },
-  }
-  const env = createStatefulModalHarness(store, openStore, { gaugeCenter })
-  try {
-    const base = performance.now()
-    openStore.toggle()
-    const opened = env.render()
-    env.runEffects(opened, true)
-    assert.equal(env.gaugeCenter.firstChild, textNode, 'the existing Text node is kept')
-    assert.equal(writes.textContent, 0, 'the open never uses the textContent setter when a Text node exists')
-    assert.equal(textNode.data, '0%', 'the open writes 0% into the existing Text node')
-    const writesAfterOpen = writes.data
-    assert.ok(writesAfterOpen >= 1)
-
-    env.runRaf(base + 200)
-    const mid = env.gaugeCalls.at(-1).progress
-    assert.ok(mid > 0 && mid < 1, 'the gauge is mid-sweep')
-    assert.equal(
-      textNode.data,
-      `${Number((3 / 4 * 100 * mid).toFixed(1))}%`,
-      'each frame writes the percentage into the same Text node',
-    )
-    assert.equal(writes.data, writesAfterOpen + 1, 'a changed percentage writes node.data once')
-    assert.equal(writes.textContent, 0)
-
-    env.runRaf(base + 1200)
-    assert.equal(textNode.data, '75%', 'the completed sweep writes the final percentage')
-    const writesAtEnd = writes.data
-    env.mutationCallbacks[0]()
-    assert.equal(writes.data, writesAtEnd, 'an identical percentage is not written again')
-    assert.equal(writes.textContent, 0, 'the textContent setter is still never used')
-    assert.equal(env.gaugeCenter.firstChild, textNode, 'the repaint keeps the same Text node')
-  } finally {
-    env.restore()
-  }
-})
-
-test('modal: the gauge caches its rendered size and DPR between remeasures', async () => {
-  const store = readyStore({
-    body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS },
-  })
-  await store.refresh()
-  const openStore = makeOpenStore()
-  const env = createStatefulModalHarness(store, openStore)
-  try {
-    const base = performance.now()
-    openStore.toggle()
-    const opened = env.render()
-    env.runEffects(opened, true)
-    env.runRaf(base + 1200)
-    assert.equal(env.rafCallbacks.size, 0)
-    assert.equal(env.gaugeCalls.at(-1).size, 120, 'the gauge measures its rendered size on open')
-    assert.equal(env.gaugeCanvas.width, 120)
-
-    // The details view keeps the gauge visible while the chart canvas is
-    // skipped, isolating the gauge repaint path.
-    const detailsBtn = findTag(opened.tree, 'button')
-      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
-    detailsBtn.props.onClick()
-    const details = env.render()
-    env.runEffects(details)
-
-    env.gaugeCanvas.state.clientWidthReads = 0
-    env.dprReads.count = 0
-    env.gaugeCanvas.state.widthSets = 0
-    env.gaugeCanvas.state.clientWidth = 96
-
-    // A theme repaint does not remeasure: cached size/DPR, no layout reads.
-    env.mutationCallbacks[0]()
-    assert.equal(env.gaugeCanvas.state.clientWidthReads, 0, 'a repaint must not re-read clientWidth')
-    assert.equal(env.dprReads.count, 0, 'a repaint must not re-read devicePixelRatio')
-    assert.equal(env.gaugeCanvas.state.widthSets, 0, 'a repaint must not reallocate the backing store')
-    assert.equal(env.gaugeCalls.at(-1).size, 120, 'the cached rendered size is reused')
-
-    // A ResizeObserver tick calls draw(true): clear the cache and remeasure.
-    env.resizeCallbacks[0]()
-    assert.ok(env.gaugeCanvas.state.clientWidthReads >= 1, 'a remeasure reads clientWidth again')
-    assert.ok(env.dprReads.count >= 1, 'a remeasure reads devicePixelRatio again')
-    assert.equal(env.gaugeCalls.at(-1).size, 96, 'the resized gauge is measured')
-    assert.equal(env.gaugeCanvas.width, 96, 'the backing store follows the measured size')
-    assert.equal(env.gaugeCanvas.state.widthSets, 1)
-
-    // The fresh cache is reused by the next repaint.
-    env.gaugeCanvas.state.clientWidthReads = 0
-    env.dprReads.count = 0
-    env.gaugeCanvas.state.widthSets = 0
-    env.mutationCallbacks[0]()
-    assert.equal(env.gaugeCanvas.state.clientWidthReads, 0)
-    assert.equal(env.dprReads.count, 0)
-    assert.equal(env.gaugeCanvas.state.widthSets, 0)
-    assert.equal(env.gaugeCalls.at(-1).size, 96)
-
-    // Closing clears the cache: the next open measures the live size again.
-    openStore.close()
-    const closed = env.render()
-    env.runEffects(closed)
-    env.gaugeCanvas.state.clientWidthReads = 0
-    env.gaugeCanvas.state.clientWidth = 120
-    openStore.toggle()
-    const reopened = env.render()
-    env.runEffects(reopened)
-    assert.ok(env.gaugeCanvas.state.clientWidthReads >= 1, 'reopening re-measures the gauge')
-    assert.equal(env.gaugeCalls.at(-1).size, 120, 'the reopened gauge uses the live rendered size')
   } finally {
     env.restore()
   }
@@ -3667,19 +3408,20 @@ test('chart: drawChart renders hoverWeights and one sliding hoverBand', async ()
 test('chart: colors resolve from theme tokens with per-token fallbacks', async () => {
   const { resolveChartColors, COLOR_TOKENS } = harness.mods.get('client.chart.js').exports
   assert.equal(COLOR_TOKENS.bar, '--dsw-alias-state-business-primary')
-  assert.equal(COLOR_TOKENS.line, '--dsw-alias-label-primary')
+  assert.equal(COLOR_TOKENS.line, '--dsw-alias-state-done-primary')
   assert.equal(COLOR_TOKENS.grid, '--dsw-alias-border-l2')
   assert.equal(COLOR_TOKENS.text, '--dsw-alias-label-tertiary')
   const colors = resolveChartColors((name) => {
     if (name === '--dsw-alias-state-business-primary') return ' #3b82f6 '
-    if (name === '--dsw-alias-label-primary') return '#8a8f98'
+    if (name === '--dsw-alias-state-done-primary') return ' #7c3aed '
     return ''
   })
   assert.equal(colors.bar, '#3b82f6')
-  assert.equal(colors.line, '#8a8f98')
+  assert.equal(colors.line, '#7c3aed')
   assert.ok(colors.grid && colors.text && colors.hover, 'the rest have fallbacks')
   const failing = resolveChartColors(() => { throw new Error('boom') })
   for (const key of Object.keys(COLOR_TOKENS)) assert.ok(failing[key], `${key} still has a fallback`)
+  assert.equal(failing.line, '#7c3aed', 'the line falls back to purple')
 })
 
 test('modal: chartXLabels marks only the last day when it is the snapshot date', async () => {

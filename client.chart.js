@@ -17,7 +17,7 @@ window.__ModuleLoader__.load({
     /** The theme tokens the chart needs, with the CSS custom property names. */
     const COLOR_TOKENS = {
       bar: '--dsw-alias-state-business-primary',
-      line: '--dsw-alias-label-primary',
+      line: '--dsw-alias-state-done-primary',
       grid: '--dsw-alias-border-l2',
       text: '--dsw-alias-label-tertiary',
       hover: '--dsw-alias-interactive-bg-hover',
@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
     /** Last-resort colors when a token is missing (canvas only). */
     const FALLBACK_COLORS = {
       bar: '#3b82f6',
-      line: 'rgba(128, 128, 128, 0.9)',
+      line: '#7c3aed',
       grid: 'rgba(128, 128, 128, 0.25)',
       text: 'rgba(128, 128, 128, 0.6)',
       hover: 'rgba(128, 128, 128, 0.12)',

@@ -109,6 +109,25 @@ window.__ModuleLoader__.load({
       return `${match[2]}-${match[3]}`
     }
 
-    return { formatCompact, formatMilli, formatExact, formatClock, formatMonthDay }
+    /**
+     * A signed percentage change against yesterday's value.
+     *
+     * Returns `null` when there is no positive usable baseline (yesterday had
+     * no usage), otherwise one decimal place with trailing `.0` trimmed and a
+     * leading `+` for positive changes (`+13.3%`, `-50%`, `0%`). A missing or
+     * non-finite current value reads as 0 so the result never contains NaN.
+     * @param current - today's amount, anything.
+     * @param previous - yesterday's baseline amount, anything.
+     * @returns the formatted delta, or `null` without a baseline.
+     */
+    function formatSignedDelta(current, previous) {
+      if (typeof previous !== 'number' || !Number.isFinite(previous) || previous <= 0) return null
+      const now = typeof current === 'number' && Number.isFinite(current) ? current : 0
+      const rounded = Math.round(((now - previous) / previous) * 1000) / 10
+      if (rounded === 0) return '0%'
+      return (rounded > 0 ? '+' : '') + rounded.toFixed(1).replace(/\.0$/, '') + '%'
+    }
+
+    return { formatCompact, formatMilli, formatExact, formatClock, formatMonthDay, formatSignedDelta }
   },
 })

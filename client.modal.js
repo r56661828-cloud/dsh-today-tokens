@@ -1,10 +1,11 @@
 /**
  * The dashboard modal of the today-tokens bundle, mounted on the host's
  * `shell.overlay` slot: a themed overlay with one centered dialog card —
- * while the day's data loads, a spinner placeholder; once ready, today's
- * token hero with the success-rate gauge ring, the day's three call
- * counters, and a near-7-days section with two mutually exclusive views
- * (bar/line chart with hover tooltip, or the details table).
+ * while the day's data loads, a spinner placeholder; once ready, the
+ * header with its subtitle, four summary cards (today's tokens, requests,
+ * success rate and the 7-day token total), and a near-7-days card with two
+ * mutually exclusive views (bar/line chart with hover tooltip, or the
+ * details table with its 7-day total row).
  *
  * Everything here rides theme tokens and the shared stores; the chunk owns
  * the dialog lifecycle (Esc stack guard, focus trap and restore, observers)
@@ -18,18 +19,13 @@ window.__ModuleLoader__.load({
   id: 'dsh-today-tokens',
   chunk: 'client.modal.js',
   factory() {
-    /** Size of the gauge canvas in CSS pixels (matches the CSS rule). */
-    const GAUGE_SIZE = 120
-
-    /** Duration of the gauge's open sweep in milliseconds. */
-    const GAUGE_SWEEP_MS = 1000
-
     /**
-     * Rendered chart height in CSS pixels (matches the CSS rule). 223px +
-     * the 16px legend line + the 10px week-chart gap = 249px, the details
-     * card height, so toggling chart/details keeps the dialog height fixed.
+     * Rendered chart height in CSS pixels (matches the CSS rule). 272px is
+     * the details card height too: 1 header + 7 day rows + 1 total row at
+     * 30px each plus the 2px card border, so toggling chart/details keeps
+     * the dialog height fixed.
      */
-    const CHART_HEIGHT = 223
+    const CHART_HEIGHT = 272
 
     /** Default chart width when the canvas has not been measured yet. */
     const CHART_DEFAULT_WIDTH = 320
@@ -100,7 +96,7 @@ window.__ModuleLoader__.load({
      * topmost open one (a host modal or another plugin's overlay above
      * keeps theirs), Tab cycles inside, focus lands on the close button and
      * returns to `[data-dtt-trigger]` on close. Redraw observers for the
-     * gauge and chart canvases (each canvas resize + theme attribute
+     * chart canvas (resize + theme attribute
      * changes) come back the same way.
      * @param deps - `dialog` (the dialog element), `canvases` (the canvases
      *   to resize-observe; a single legacy `canvas` also works), `draw`
@@ -215,14 +211,12 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Read the theme colors through one computed-style probe, for both the
-     * gauge and the chart resolvers.
+     * Read the chart's theme colors through one computed-style probe.
      * @param doc - document.
-     * @param gauge - the `client.gauge.js` exports.
      * @param chart - the `client.chart.js` exports.
-     * @returns `{ gauge: {success,...}, chart: {bar,...} }`.
+     * @returns `{ chart: {bar,...} }`.
      */
-    function themeColors(doc, gauge, chart) {
+    function themeColors(doc, chart) {
       try {
         const probe = doc.createElement('div')
         probe.style.display = 'none'
@@ -230,14 +224,12 @@ window.__ModuleLoader__.load({
         const styles = doc.defaultView ? doc.defaultView.getComputedStyle(probe) : null
         const read = (name) => (styles ? styles.getPropertyValue(name) : '')
         const colors = {
-          gauge: gauge.resolveGaugeColors(read),
           chart: chart ? chart.resolveChartColors(read) : null,
         }
         ;(doc.body || doc.documentElement).removeChild(probe)
         return colors
       } catch {
         return {
-          gauge: gauge.resolveGaugeColors(null),
           chart: chart ? chart.resolveChartColors(null) : null,
         }
       }
@@ -486,26 +478,6 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Write the gauge center percentage without rebuilding the DOM: when the
-     * element already holds a Text node, update its data in place (assigning
-     * `textContent` would replace the node and can trigger an expensive style
-     * and layout pass on every animation frame). Falls back to `textContent`
-     * for fake/empty DOMs, and skips writes when the string is unchanged.
-     * @param center - the `.dtt-gauge-center` element (or null).
-     * @param text - the percentage string to show.
-     */
-    function setGaugeCenterText(center, text) {
-      if (!center) return
-      if (center.textContent === text) return
-      const first = center.firstChild
-      if (first && first.nodeType === 3) {
-        if (first.data !== text) first.data = text
-        return
-      }
-      center.textContent = text
-    }
-
-    /**
      * The shadow band's next state for a hover target slot (or null on
      * leave). Pure: reads the current band snapshot, returns the next one
      * plus `changed`. The band keeps a `target` slot memory separate from
@@ -597,11 +569,10 @@ window.__ModuleLoader__.load({
       // computed-style lookup can cost tens of milliseconds in the host), so
       // they are read once per open/theme change rather than on every hover
       // animation frame. Invalidated by the theme observer and on close.
-      const colorCache = { ready: false, gauge: null, chart: null }
+      const colorCache = { ready: false, chart: null }
       const resolveColors = (doc) => {
         if (!colorCache.ready) {
-          const resolved = themeColors(doc, gauge, chart)
-          colorCache.gauge = resolved.gauge
+          const resolved = themeColors(doc, chart)
           colorCache.chart = resolved.chart
           colorCache.ready = true
         }
@@ -630,21 +601,11 @@ window.__ModuleLoader__.load({
         raf: null,
         first: false,
       }
-      // The gauge's open sweep: progress eases from 0 to 1 once per open
-      // cycle over GAUGE_SWEEP_MS. Like hoverAnim it lives in the closure so
-      // frames never re-render, and it owns a separate rAF handle from the
-      // chart hover loop. Closed resets it for the next open.
-      const gaugeAnim = {
-        progress: 0,
-        played: false,
-        start: 0,
-        raf: null,
-      }
       // The chart's draw-in: progress eases from 0 to 1 once per open or
       // return from the details view over CHART_DRAW_MS, with its own rAF
-      // handle independent from the gauge sweep and the hover loop. Closing
-      // the dialog (or hiding the chart in the details view) cancels and
-      // resets it for the next play.
+      // handle independent from the hover loop. Closing the dialog (or
+      // hiding the chart in the details view) cancels and resets it for the
+      // next play.
       const chartDrawAnim = {
         progress: 1,
         played: false,
@@ -685,9 +646,6 @@ window.__ModuleLoader__.load({
         const hoverIndex = R.useSyncExternalStore(hoverStore.subscribe, hoverStore.getSnapshot)
         const expanded = R.useSyncExternalStore(detailsStore.subscribe, detailsStore.getSnapshot)
         const dialogRef = R.useRef(null)
-        const gaugeCanvasRef = R.useRef(null)
-        const gaugeCenterRef = R.useRef(null)
-        const gaugeMetricsRef = R.useRef(null)
         const chartCanvasRef = R.useRef(null)
         const chartWidthRef = R.useRef(null)
         const chartHeightRef = R.useRef(null)
@@ -695,7 +653,6 @@ window.__ModuleLoader__.load({
         const chartBlockRef = R.useRef(null)
         const drawRef = R.useRef(null)
         const drawChartRef = R.useRef(null)
-        const drawGaugeRef = R.useRef(null)
         const daysRef = R.useRef([])
         const titleId = 'dtt-modal-title'
 
@@ -716,8 +673,12 @@ window.__ModuleLoader__.load({
             failure: snapshot.failure,
           }
           : null
-        const rate = ready ? gauge.successRate(totals.success, totals.failure) : null
-        const rateText = rate === null ? '—' : `${Number((rate * 100).toFixed(1))}%`
+        const safeCount = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+        const percentText = (success, failure) => {
+          const rate = gauge.successRate(success, failure)
+          return rate === null ? '—' : `${Number((rate * 100).toFixed(1))}%`
+        }
+        const rateText = ready ? percentText(safeCount(totals.success), safeCount(totals.failure)) : '—'
         const clock = ready && typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
           ? format.formatClock(snapshot.updatedAt)
           : '—'
@@ -727,48 +688,23 @@ window.__ModuleLoader__.load({
         const days = ready && Array.isArray(snapshot.days) ? snapshot.days : []
         daysRef.current = days
         const todayKey = ready && typeof snapshot.date === 'string' ? snapshot.date : null
-        const totalTokens = days.reduce((sum, day) => sum + (day && typeof day.tokens === 'number' ? day.tokens : 0), 0)
-        const totalCalls = days.reduce((sum, day) => sum + (day && typeof day.calls === 'number' ? day.calls : 0), 0)
-        const weekAllZero = days.every((day) => !day || (day.tokens === 0 && day.calls === 0))
-
-        const drawGauge = () => {
-          // The center percentage tracks the sweep progress imperatively so
-          // no frame re-renders the React tree; null/loading skips safely.
-          const center = gaugeCenterRef.current
-          if (center) {
-            setGaugeCenterText(center, rate === null
-              ? '—'
-              : `${Number((rate * 100 * gaugeAnim.progress).toFixed(1))}%`)
-          }
-          const canvas = gaugeCanvasRef.current
-          if (!canvas || !canvas.getContext) return
-          const doc = typeof document !== 'undefined' ? document : null
-          if (!doc) return
-          const colors = resolveColors(doc).gauge
-          // Layout and DPR are measured once per cache lifetime (cleared on a
-          // remeasure/resize or close): sweep/theme repaints reuse them without
-          // forcing a layout read or reallocating the backing store.
-          let metrics = gaugeMetricsRef.current
-          if (!metrics) {
-            const ratio = (typeof canvas.clientWidth === 'number' && canvas.clientWidth > 0 ? canvas.clientWidth : GAUGE_SIZE) / GAUGE_SIZE
-            const size = GAUGE_SIZE * (Number.isFinite(ratio) && ratio > 0 ? ratio : 1)
-            const view = doc.defaultView
-            const rawDpr = view ? view.devicePixelRatio : 1
-            const dpr = Number.isFinite(rawDpr) ? rawDpr : 1
-            metrics = { size, dpr }
-            gaugeMetricsRef.current = metrics
-          }
-          const { size, dpr } = metrics
-          // Reassigning width/height reallocates the backing store; only do
-          // it when the pixel size actually changed (e.g. resize/DPR move).
-          const pixelSize = Math.max(1, Math.round(size * dpr))
-          if (canvas.width !== pixelSize) canvas.width = pixelSize
-          if (canvas.height !== pixelSize) canvas.height = pixelSize
-          const ctx = canvas.getContext('2d')
-          if (!ctx) return
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-          gauge.drawGauge(ctx, size, rate, colors, gaugeAnim.progress)
+        const dayAmount = (day, field) => (day && typeof day[field] === 'number' && Number.isFinite(day[field]) ? day[field] : 0)
+        const sumDays = (field) => days.reduce((sum, day) => sum + dayAmount(day, field), 0)
+        const totalTokens = sumDays('tokens')
+        const totalCalls = sumDays('calls')
+        const totalSuccess = sumDays('success')
+        const totalFailure = sumDays('failure')
+        const avgTokens = days.length > 0 ? Math.round(totalTokens / days.length) : 0
+        const weekRateText = percentText(totalSuccess, totalFailure)
+        const deltaFor = (field) => {
+          if (days.length < 2) return null
+          const current = dayAmount(days[days.length - 1], field)
+          const previous = dayAmount(days[days.length - 2], field)
+          return format.formatSignedDelta(current, previous)
         }
+        const tokenDelta = deltaFor('tokens')
+        const callDelta = deltaFor('calls')
+        const weekAllZero = days.every((day) => !day || (day.tokens === 0 && day.calls === 0))
 
         const drawChartCanvas = () => {
           const canvas = chartCanvasRef.current
@@ -832,60 +768,15 @@ window.__ModuleLoader__.load({
         const draw = (remeasure = false) => {
           if (!open) return
           if (remeasure) {
-            gaugeMetricsRef.current = null
             chartWidthRef.current = null
             chartHeightRef.current = null
           }
-          drawGauge()
           drawChartCanvas()
           // Cache the tooltip's vertical floor relative to the chart;
           // pointer moves reuse it until the layout changes (resize/scroll).
           if (!detailsStore.getSnapshot()) {
             pointerState.minTop = tooltipMinTop(chartBlockRef.current, dialogRef.current)
           }
-        }
-
-        // --- the gauge sweep (canvas only, its own rAF handle) ---
-        const paintGauge = () => {
-          if (drawGaugeRef.current) drawGaugeRef.current()
-        }
-        const stopGaugeAnim = () => {
-          if (gaugeAnim.raf !== null && typeof cancelAnimationFrame === 'function') {
-            try {
-              cancelAnimationFrame(gaugeAnim.raf)
-            } catch { /* the handle is already gone */ }
-          }
-          gaugeAnim.raf = null
-        }
-        const resetGaugeAnim = () => {
-          stopGaugeAnim()
-          gaugeAnim.progress = 0
-          gaugeAnim.played = false
-        }
-        const stepGaugeAnim = (timestamp) => {
-          gaugeAnim.raf = null
-          const now = typeof timestamp === 'number' && Number.isFinite(timestamp) ? timestamp : nowMs()
-          const elapsed = Math.max(0, now - gaugeAnim.start)
-          const t = Math.min(1, elapsed / GAUGE_SWEEP_MS)
-          // cubic ease-out
-          gaugeAnim.progress = t >= 1 ? 1 : 1 - Math.pow(1 - t, 3)
-          paintGauge()
-          if (t < 1 && typeof requestAnimationFrame === 'function') {
-            gaugeAnim.raf = requestAnimationFrame(stepGaugeAnim)
-          }
-        }
-        const startGaugeAnim = () => {
-          if (gaugeAnim.played) return
-          gaugeAnim.played = true
-          gaugeAnim.progress = 0
-          if (reducedMotionPref() || typeof requestAnimationFrame !== 'function') {
-            gaugeAnim.progress = 1
-            paintGauge()
-            return
-          }
-          gaugeAnim.start = nowMs()
-          paintGauge()
-          gaugeAnim.raf = requestAnimationFrame(stepGaugeAnim)
         }
 
         // --- the chart draw-in (canvas only, its own rAF handle) ---
@@ -1095,23 +986,9 @@ window.__ModuleLoader__.load({
         R.useEffect(() => {
           drawRef.current = draw
           drawChartRef.current = drawChartCanvas
-          drawGaugeRef.current = drawGauge
           measureTooltip()
           placeTooltip()
         })
-
-        // Start the gauge sweep once per open cycle, as soon as the gauge
-        // actually paints (immediately when opening with ready data, or when
-        // a loading open receives its snapshot). Polling refreshes, view
-        // switches, resize and theme repaints leave the deps untouched, so
-        // they never replay it; close cancels the frame and resets state.
-        R.useEffect(() => {
-          if (!open || !loaded) return undefined
-          startGaugeAnim()
-          return () => {
-            resetGaugeAnim()
-          }
-        }, [open, loaded])
 
         // Start the chart draw-in when the chart view is actually visible
         // with loaded data: opening (including loading → loaded) and every
@@ -1136,7 +1013,7 @@ window.__ModuleLoader__.load({
           if (!doc) return undefined
           const cleanup = wireDialogLifecycle({
             dialog: dialogRef.current,
-            canvases: [gaugeCanvasRef.current, chartCanvasRef.current].filter(Boolean),
+            canvases: [chartCanvasRef.current].filter(Boolean),
             draw: (remeasure) => {
               if (drawRef.current) drawRef.current(remeasure)
             },
@@ -1155,27 +1032,24 @@ window.__ModuleLoader__.load({
             cleanup()
             // closing clears the transient states for the next open
             clearChartHover()
-            resetGaugeAnim()
             resetChartDrawAnim()
             detailsStore.reset()
-            gaugeMetricsRef.current = null
             chartWidthRef.current = null
             chartHeightRef.current = null
             tooltipMetrics.width = TOOLTIP_FALLBACK_WIDTH
             tooltipMetrics.height = TOOLTIP_FALLBACK_HEIGHT
             // the next open resolves theme tokens fresh
             colorCache.ready = false
-            colorCache.gauge = null
             colorCache.chart = null
           }
         }, [open])
 
-        // Redraw both canvases when the data behind them or the details
-        // layout changes. Hover changes repaint only the chart through its
-        // own animation path, so a slot change must not trigger this full
-        // gauged redraw. The snapshot itself rides the deps: any refresh
-        // (even one that leaves the success rate untouched, e.g. a
-        // history-day change) must repaint both canvases.
+        // Redraw the chart when the data behind it or the details layout
+        // changes. Hover changes repaint only the chart through its own
+        // animation path, so a slot change must not trigger this full
+        // redraw. The snapshot itself rides the deps: any refresh (even
+        // one that leaves the success rate untouched, e.g. a history-day
+        // change) must repaint the chart.
         R.useEffect(() => {
           if (!open) return undefined
           if (drawRef.current) drawRef.current()
@@ -1189,8 +1063,9 @@ window.__ModuleLoader__.load({
 
         const header = h('header', { className: 'dtt-modal-head' },
           h('div', { className: 'dtt-modal-heading' },
-            h('div', { className: 'dtt-eyebrow' }, t('eyebrow', { d: ready && snapshot.date ? snapshot.date : '—' })),
+            h('div', { className: 'dtt-eyebrow' }, t('eyebrow')),
             h('h2', { id: titleId, className: 'dtt-modal-title' }, t('modalTitle')),
+            h('p', { className: 'dtt-modal-subtitle' }, t('modalSubtitle')),
           ),
           h('button', {
             type: 'button',
@@ -1248,48 +1123,76 @@ window.__ModuleLoader__.load({
           return h('div', overlayProps, loadingDialog)
         }
 
-        const hero = h('div', { className: 'dtt-hero dtt-rise dtt-d1' },
-          h('div', { className: 'dtt-section-label' }, t('sectionTokens')),
-          h('div', { className: 'dtt-hero-num' }, format.formatCompact(totals.tokens)),
-          h('div', { className: 'dtt-hero-exact' }, `${format.formatExact(totals.tokens)} ${t('tokensUnit')}`),
-        )
-
-        const gaugeBlock = h('div', { className: 'dtt-gauge dtt-rise dtt-d2' },
-          h('canvas', {
-            className: 'dtt-gauge-canvas',
-            width: GAUGE_SIZE,
-            height: GAUGE_SIZE,
+        // Static inline stat glyphs (20×20, currentColor outlines): coins,
+        // pulse, check circle and calendar, original geometry with no
+        // icon-package require.
+        const statIcon = (name) => {
+          const props = {
+            width: 18,
+            height: 18,
+            viewBox: '0 0 20 20',
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: 1.65,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
             'aria-hidden': 'true',
-            ref: gaugeCanvasRef,
-          }),
-          // the percentage is real DOM text so screen readers get it; the
-          //「成功率」label right below completes the reading
-          h('div', { className: 'dtt-gauge-center', ref: gaugeCenterRef }, rateText),
-          h('div', { className: 'dtt-gauge-label' }, t('successRate')),
-        )
-
-        const metric = (label, value, failure) => h('div', {
-          className: 'dtt-metric' + (failure ? ' dtt-metric-failure' : ''),
+            focusable: 'false',
+            'data-dtt-glyph': name,
+          }
+          switch (name) {
+            case 'coins':
+              return h('svg', props,
+                h('ellipse', { cx: 10, cy: 5.5, rx: 6.2, ry: 2.8 }),
+                h('path', { d: 'M3.8 5.5v4c0 1.55 2.78 2.8 6.2 2.8s6.2-1.25 6.2-2.8v-4' }),
+                h('path', { d: 'M3.8 9.5v4c0 1.55 2.78 2.8 6.2 2.8s6.2-1.25 6.2-2.8v-4' }),
+              )
+            case 'pulse':
+              return h('svg', props,
+                h('path', { d: 'M2.5 10h3l1.8-4.4 3.5 8.8 2-5.2 1.3 2.8h3.4' }),
+              )
+            case 'checkCircle':
+              return h('svg', props,
+                h('circle', { cx: 10, cy: 10, r: 7.2 }),
+                h('path', { d: 'M6.7 10.2l2.2 2.2 4.4-4.8' }),
+              )
+            default:
+              return h('svg', props,
+                h('rect', { x: 3, y: 4.5, width: 14, height: 12, rx: 2.5 }),
+                h('path', { d: 'M3 8.5h14' }),
+                h('path', { d: 'M6.5 3v3M13.5 3v3' }),
+              )
+          }
+        }
+        const statCard = (tone, icon, label, value, detail, footer, delay) => h('article', {
+          className: `dtt-stat dtt-tone-${tone} dtt-rise dtt-d${delay}`,
         },
-        h('span', { className: 'dtt-metric-label' }, label),
-        h('strong', { className: 'dtt-metric-value' }, failure ? `× ${value}` : value),
+        h('div', { className: 'dtt-stat-head' },
+          h('span', { className: 'dtt-stat-label' }, label),
+          h('span', { className: 'dtt-stat-icon' }, statIcon(icon)),
+        ),
+        h('div', { className: 'dtt-stat-value' }, value),
+        h('div', { className: 'dtt-stat-detail' }, detail),
+        h('div', { className: 'dtt-stat-foot' }, footer),
         )
-        const metrics = h('div', { className: 'dtt-metrics dtt-rise dtt-d3' },
-          metric(t('totalCalls'), format.formatExact(totals.calls)),
-          metric(t('successLabel'), format.formatExact(totals.success)),
-          metric(t('failureLabel'), format.formatExact(totals.failure), true),
-        )
-        // the counters ride under their own section label, always a sibling
-        // of the main area — never inside it
-        const callsSection = h('div', { className: 'dtt-calls-section' },
-          h('div', { className: 'dtt-section-label' }, t('sectionCalls')),
-          metrics,
-        )
-
-        const weekTotalTitle = t('weekTotalTitle', {
-          e: format.formatExact(totalTokens),
-          c: format.formatExact(totalCalls),
+        const outcomeDetail = t('cardOutcome', {
+          success: format.formatExact(totals.success),
+          failure: format.formatExact(totals.failure),
         })
+        const statsSection = h('section', { className: 'dtt-stats' },
+          statCard('tokens', 'coins', t('cardTodayTokens'), format.formatCompact(totals.tokens),
+            t('cardExactTokens', { value: format.formatExact(totals.tokens) }),
+            tokenDelta === null ? t('noYesterday') : t('vsYesterday', { delta: tokenDelta }), 1),
+          statCard('calls', 'pulse', t('cardTodayCalls'), format.formatExact(totals.calls),
+            outcomeDetail,
+            callDelta === null ? t('noYesterday') : t('vsYesterday', { delta: callDelta }), 2),
+          statCard('success', 'checkCircle', t('cardSuccessRate'), rateText,
+            outcomeDetail,
+            t('cardWeekRate', { rate: weekRateText }), 3),
+          statCard('week', 'calendar', t('cardWeekTokens'), format.formatCompact(totalTokens),
+            t('cardWeekExact', { value: format.formatExact(totalTokens) }),
+            t('cardAvgPerDay', { value: format.formatCompact(avgTokens) }), 4),
+        )
         // Static inline icons for the view switch (no icon-package require):
         // chart view → table figure, details view → chart figure.
         const switchIcon = (name) => h('svg', {
@@ -1335,9 +1238,6 @@ window.__ModuleLoader__.load({
               chartWidthRef.current = null
               chartHeightRef.current = null
               pointerState.minTop = null
-              // replay the gauge sweep from 0 alongside the chart draw-in
-              resetGaugeAnim()
-              startGaugeAnim()
             }
             detailsStore.toggle()
           },
@@ -1464,14 +1364,14 @@ window.__ModuleLoader__.load({
           ),
         )
 
-        // Chart view: legend + chart (or the all-zero empty state). It stays
-        // mounted in the details view, hidden with [hidden], so the chart
-        // canvas keeps its ResizeObserver for the whole open lifecycle.
+        // Chart view: chart (or the all-zero empty state). It stays mounted
+        // in the details view, hidden with [hidden], so the chart canvas
+        // keeps its ResizeObserver for the whole open lifecycle. The legend
+        // lives in the card head beside the view-switch button.
         const weekChart = h('div', {
           className: 'dtt-week-chart',
           hidden: expanded,
         },
-        legend,
         weekAllZero
           ? h('div', { className: 'dtt-empty-week' }, t('weekEmpty'))
           : chartBlock,
@@ -1490,10 +1390,12 @@ window.__ModuleLoader__.load({
                   h('th', { scope: 'col', className: 'dtt-th-num' }, t('colCalls')),
                   h('th', { scope: 'col', className: 'dtt-th-num' }, t('colSuccess')),
                   h('th', { scope: 'col', className: 'dtt-th-num' }, t('colFailure')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('colRate')),
                 )),
                 h('tbody', null, ...detailRows.map((day) => {
                   const isToday = day.date === todayKey
-                  const hasFailure = typeof day.failure === 'number' && day.failure > 0
+                  const hasFailure = dayAmount(day, 'failure') > 0
+                  const dayRate = percentText(dayAmount(day, 'success'), dayAmount(day, 'failure'))
                   return h('tr', {
                     key: day.date,
                     ...(isToday ? { className: 'dtt-tr-today' } : {}),
@@ -1506,30 +1408,35 @@ window.__ModuleLoader__.load({
                   h('td', { className: 'dtt-td-num' }, format.formatExact(day.calls)),
                   h('td', { className: 'dtt-td-num' }, format.formatExact(day.success)),
                   h('td', { className: 'dtt-td-num ' + (hasFailure ? 'dtt-td-failure' : 'dtt-td-zero') }, format.formatExact(day.failure)),
+                  h('td', { className: 'dtt-td-num dtt-td-rate' }, dayRate),
                   )
                 })),
+                h('tfoot', null, h('tr', null,
+                  h('th', { scope: 'row' }, t('tableTotal')),
+                  h('td', { className: 'dtt-td-num dtt-td-tokens' }, format.formatExact(totalTokens)),
+                  h('td', { className: 'dtt-td-num' }, format.formatExact(totalCalls)),
+                  h('td', { className: 'dtt-td-num' }, format.formatExact(totalSuccess)),
+                  h('td', { className: 'dtt-td-num ' + (totalFailure > 0 ? 'dtt-td-failure' : 'dtt-td-zero') }, format.formatExact(totalFailure)),
+                  h('td', { className: 'dtt-td-num dtt-td-rate' }, weekRateText),
+                )),
               ),
             ),
           )
           : null
 
         const weekSection = h('section', {
-          className: 'dtt-week dtt-rise dtt-d4',
-          'aria-label': weekTotalTitle,
+          className: 'dtt-week dtt-rise dtt-d5',
+          'aria-label': t(expanded ? 'tableTitle' : 'trendTitle'),
         },
         h('div', { className: 'dtt-week-head' },
           h('div', { className: 'dtt-week-heading' },
-            h('div', { className: 'dtt-section-label' }, t('weekTitle')),
-            h('div', {
-              className: 'dtt-week-total',
-              title: weekTotalTitle,
-              'aria-label': weekTotalTitle,
-            }, t('weekTotal', {
-              v: format.formatCompact(totalTokens),
-              c: format.formatExact(totalCalls),
-            })),
+            h('h3', { className: 'dtt-week-title' }, t(expanded ? 'tableTitle' : 'trendTitle')),
+            h('p', { className: 'dtt-week-subtitle' }, t(expanded ? 'tableSubtitle' : 'trendSubtitle')),
           ),
-          detailsButton,
+          h('div', { className: 'dtt-week-actions' },
+            ...(expanded ? [] : [legend]),
+            detailsButton,
+          ),
         ),
         h('div', { id: WEEK_BODY_ID, className: 'dtt-week-body' },
           weekChart,
@@ -1551,11 +1458,7 @@ window.__ModuleLoader__.load({
           ref: dialogRef,
         },
         header,
-        h('div', { className: 'dtt-today' },
-          h('div', { className: 'dtt-today-main' }, hero, callsSection),
-          gaugeBlock,
-        ),
-        h('hr', { className: 'dtt-divider' }),
+        statsSection,
         weekSection,
         h('footer', { className: 'dtt-modal-foot' },
           h('p', { className: 'dtt-scope' }, t('scope')),
@@ -1575,7 +1478,6 @@ window.__ModuleLoader__.load({
       tooltipMinTop,
       bandNext,
       TOOLTIP_GAP,
-      GAUGE_SIZE,
       CHART_HEIGHT,
       WEEK_BODY_ID,
     }
