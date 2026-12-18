@@ -32,20 +32,20 @@ function writeLedger(file, value) {
   writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value))
 }
 
-/** A store loaded from an empty valid v4 file (initialized incremental). */
+/** A store loaded from an empty valid v5 file (initialized incremental). */
 function initializedStore(t, options = {}) {
   const dir = tempHome(t)
   const file = join(dir, 'dsh-today-tokens', 'ledger.json')
-  writeLedger(file, { version: 4, sessions: {} })
+  writeLedger(file, { version: 5, sessions: {} })
   const ledger = new TodayTokensLedger(file, options)
   ledger.load()
   return { ledger, file, dir }
 }
 
-test('record → flush → reload keeps the today value in v4 partitions', async (t) => {
+test('record → flush → reload keeps the today value in v5 partitions', async (t) => {
   const dir = tempHome(t)
   const file = join(dir, 'dsh-today-tokens', 'ledger.json')
-  writeLedger(file, { version: 4, sessions: {} })
+  writeLedger(file, { version: 5, sessions: {} })
   const first = new TodayTokensLedger(file)
   first.load()
   first.record(100)
@@ -53,9 +53,11 @@ test('record → flush → reload keeps the today value in v4 partitions', async
   await first.flush()
   assert.equal(first.today(), 123)
   const onDisk = JSON.parse(readFileSync(file, 'utf8'))
-  assert.equal(onDisk.version, 4)
+  assert.equal(onDisk.version, 5)
   assert.equal(onDisk.days, undefined)
-  assert.deepEqual(onDisk.sessions[SYNTHETIC_SESSION_ID].days[TODAY], { tokens: 123, success: 0, failure: 0 })
+  assert.deepEqual(onDisk.sessions[SYNTHETIC_SESSION_ID].days[TODAY], {
+    tokens: 123, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 0, failure: 0,
+  })
 
   const second = new TodayTokensLedger(file)
   second.load()
@@ -104,12 +106,12 @@ test('a missing file loads as uninitialized fresh; corrupt text warns and stays 
   assert.ok(warnings.some((parts) => parts[0] === '[dsh-today-tokens]'))
 })
 
-test('a valid v4 file loads sanitized and immediately initialized without rebuilding', (t) => {
+test('a valid v5 file loads sanitized and immediately initialized without rebuilding', (t) => {
   const dir = tempHome(t)
   const file = join(dir, 'ledger.json')
   const updatedAt = dayAt(0, 10).getTime()
   writeLedger(file, {
-    version: 4,
+    version: 5,
     days: { [TODAY]: { tokens: 9999, success: 9, failure: 9 } }, // ignored derived field
     sessions: {
       s1: {
@@ -128,7 +130,9 @@ test('a valid v4 file loads sanitized and immediately initialized without rebuil
   ledger.load()
   assert.equal(ledger.isInitialized(), true)
   assert.equal(ledger.mode, 'incremental')
-  assert.deepEqual(ledger.todayTotals(TODAY), { tokens: 11, success: 2, failure: 1 })
+  assert.deepEqual(ledger.todayTotals(TODAY), {
+    tokens: 11, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 2, failure: 1,
+  })
   assert.equal(ledger.today(day(-7)), 0)
   assert.deepEqual(Object.keys(ledger.snapshot().sessions), ['s1'])
 })
@@ -144,11 +148,15 @@ test('a legacy v3 file migrates to legacyDays and is immediately servable', asyn
   ledger.load()
   assert.equal(ledger.isInitialized(), true)
   assert.equal(ledger.mode, 'legacy')
-  assert.deepEqual(ledger.snapshot().legacyDays[TODAY], { tokens: 120, success: 3, failure: 1 })
-  assert.deepEqual(ledger.todayTotals(TODAY), { tokens: 120, success: 3, failure: 1 })
+  assert.deepEqual(ledger.snapshot().legacyDays[TODAY], {
+    tokens: 120, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 3, failure: 1,
+  })
+  assert.deepEqual(ledger.todayTotals(TODAY), {
+    tokens: 120, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 3, failure: 1,
+  })
   await ledger.flush()
   const onDisk = JSON.parse(readFileSync(file, 'utf8'))
-  assert.equal(onDisk.version, 4)
+  assert.equal(onDisk.version, 5)
   assert.equal(onDisk.legacyDays[TODAY].tokens, 120)
 })
 
@@ -179,7 +187,7 @@ test('dispose flushes pending writes immediately, clears timers and is idempoten
 test('flush leaves no temporary files behind', async (t) => {
   const dir = tempHome(t)
   const file = join(dir, 'dsh-today-tokens', 'ledger.json')
-  writeLedger(file, { version: 4, sessions: {} })
+  writeLedger(file, { version: 5, sessions: {} })
   const ledger = new TodayTokensLedger(file)
   ledger.load()
   ledger.record(3)
@@ -202,7 +210,7 @@ test('load keeps only the 7 real days ending today and record prunes relative to
     }
   }
   sessions.invalid = { updatedAt: null, maxSeq: 1, days: { '2026-02-30': { tokens: 9, success: 1, failure: 0 } } }
-  writeLedger(file, { version: 4, sessions })
+  writeLedger(file, { version: 5, sessions })
   const ledger = new TodayTokensLedger(file)
   ledger.load()
   assert.deepEqual(Object.keys(ledger.snapshot().days).sort(), [day(-6), day(-1), day(0)].sort())
@@ -224,11 +232,17 @@ test('recent returns the 7-day window ending today, oldest first, zero-filled', 
   const recent = ledger.recent()
   assert.equal(recent.length, 7)
   assert.deepEqual(recent.map((row) => row.date), recentWindowKeys(TODAY))
-  assert.deepEqual(recent[0], { date: day(-6), tokens: 100, calls: 4, success: 3, failure: 1 })
+  assert.deepEqual(recent[0], {
+    date: day(-6), tokens: 100, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 4, success: 3, failure: 1,
+  })
   for (let index = 1; index < 6; index += 1) {
-    assert.deepEqual(recent[index], { date: day(index - 6), tokens: 0, calls: 0, success: 0, failure: 0 })
+    assert.deepEqual(recent[index], {
+      date: day(index - 6), tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 0, success: 0, failure: 0,
+    })
   }
-  assert.deepEqual(recent[6], { date: TODAY, tokens: 50, calls: 2, success: 2, failure: 0 })
+  assert.deepEqual(recent[6], {
+    date: TODAY, tokens: 50, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 2, success: 2, failure: 0,
+  })
 })
 
 test('snapshotToday calls the clock once and keeps date, top-level and days[6] consistent', (t) => {
@@ -237,7 +251,7 @@ test('snapshotToday calls the clock once and keeps date, top-level and days[6] c
   const dir = tempHome(t)
   const file = join(dir, 'ledger.json')
   writeLedger(file, {
-    version: 4,
+    version: 5,
     sessions: {
       s: {
         updatedAt: moment.getTime(),
@@ -257,14 +271,23 @@ test('snapshotToday calls the clock once and keeps date, top-level and days[6] c
   assert.equal(calls, 1)
   assert.equal(snapshot.date, '2026-12-15')
   assert.deepEqual(
-    { tokens: snapshot.tokens, calls: snapshot.calls, success: snapshot.success, failure: snapshot.failure },
-    { tokens: 42, calls: 3, success: 2, failure: 1 },
+    {
+      tokens: snapshot.tokens, inputTokens: snapshot.inputTokens, cacheReadTokens: snapshot.cacheReadTokens,
+      cacheWriteTokens: snapshot.cacheWriteTokens, outputTokens: snapshot.outputTokens,
+      calls: snapshot.calls, success: snapshot.success, failure: snapshot.failure,
+    },
+    {
+      tokens: 42, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0,
+      calls: 3, success: 2, failure: 1,
+    },
   )
   assert.equal(snapshot.days.length, 7)
   assert.equal(snapshot.days[0].date, '2026-12-09')
   assert.equal(snapshot.days[5].date, '2026-12-14')
   assert.equal(snapshot.days[5].tokens, 0)
-  assert.deepEqual(snapshot.days[6], { date: '2026-12-15', tokens: 42, calls: 3, success: 2, failure: 1 })
+  assert.deepEqual(snapshot.days[6], {
+    date: '2026-12-15', tokens: 42, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 3, success: 2, failure: 1,
+  })
 })
 
 test('the retention window follows the clock across midnight for sessions and aggregates', (t) => {
@@ -272,7 +295,7 @@ test('the retention window follows the clock across midnight for sessions and ag
   const file = join(dir, 'ledger.json')
   let current = new Date(2026, 11, 15, 12, 0, 0)
   writeLedger(file, {
-    version: 4,
+    version: 5,
     sessions: {
       s: {
         updatedAt: current.getTime(),
@@ -303,7 +326,7 @@ test('the retention window follows the clock across midnight for sessions and ag
   // moving on far enough drops the entry whose updatedAt and days are both
   // outside the window
   current = new Date(2026, 11, 25, 12, 0, 0)
-  assert.deepEqual(ledger.snapshot(), { version: 4, sessions: {}, days: {} })
+  assert.deepEqual(ledger.snapshot(), { version: 5, sessions: {}, days: {} })
 })
 
 test('whenReady resolves immediately when initialized, and resolves the safety timeout without marking initialized', async (t) => {
@@ -383,4 +406,83 @@ test('records queued while uninitialized are merged when fresh initialization fi
   await ledger.reconcileNow({ controller: undefined, query: undefined })
   assert.equal(ledger.isInitialized(), true)
   assert.equal(ledger.today(), 5)
+})
+
+test('record and recordLive carry token breakdown through flush, reload and pending merge', async (t) => {
+  const dir = tempHome(t)
+  const file = join(dir, 'dsh-today-tokens', 'ledger.json')
+  writeLedger(file, { version: 5, sessions: {} })
+  const ledger = new TodayTokensLedger(file)
+  ledger.load()
+  ledger.record(10, 1, 0, dayAt(0), { inputTokens: 6, cacheReadTokens: 4 })
+  ledger.recordLive('s1', 1, 8, 1, 0, dayAt(0), { inputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 1, outputTokens: 2 })
+  assert.deepEqual(ledger.todayTotals(TODAY), {
+    tokens: 18, inputTokens: 8, cacheReadTokens: 7, cacheWriteTokens: 1, outputTokens: 2, success: 2, failure: 0,
+  })
+  await ledger.flush()
+  const onDisk = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(onDisk.version, 5)
+  assert.deepEqual(onDisk.sessions[SYNTHETIC_SESSION_ID].days[TODAY], {
+    tokens: 10, inputTokens: 6, cacheReadTokens: 4, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0,
+  })
+  assert.deepEqual(onDisk.sessions.s1.days[TODAY], {
+    tokens: 8, inputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 1, outputTokens: 2, success: 1, failure: 0,
+  })
+  const reloaded = new TodayTokensLedger(file)
+  reloaded.load()
+  assert.equal(reloaded.mode, 'incremental')
+  assert.deepEqual(reloaded.snapshotToday().days[6], {
+    date: TODAY, tokens: 18, inputTokens: 8, cacheReadTokens: 7, cacheWriteTokens: 1, outputTokens: 2, calls: 2, success: 2, failure: 0,
+  })
+  const snap = reloaded.snapshotToday()
+  assert.deepEqual(
+    { inputTokens: snap.inputTokens, cacheReadTokens: snap.cacheReadTokens, cacheWriteTokens: snap.cacheWriteTokens, outputTokens: snap.outputTokens },
+    { inputTokens: 8, cacheReadTokens: 7, cacheWriteTokens: 1, outputTokens: 2 },
+  )
+  reloaded.dispose()
+
+  // queued live events keep their breakdown while the ledger is uninitialized
+  const pendingFile = join(dir, 'pending', 'ledger.json')
+  const pending = new TodayTokensLedger(pendingFile)
+  pending.load()
+  pending.recordLive('s2', 1, 12, 1, 0, dayAt(0), { inputTokens: 2, cacheReadTokens: 8, cacheWriteTokens: 0, outputTokens: 2 })
+  assert.equal(pending.pending.length, 1)
+  assert.deepEqual(
+    { tokens: pending.pending[0].tokens, inputTokens: pending.pending[0].inputTokens, cacheReadTokens: pending.pending[0].cacheReadTokens, cacheWriteTokens: pending.pending[0].cacheWriteTokens, outputTokens: pending.pending[0].outputTokens },
+    { tokens: 12, inputTokens: 2, cacheReadTokens: 8, cacheWriteTokens: 0, outputTokens: 2 },
+  )
+  pending.dispose()
+  const afterPending = new TodayTokensLedger(pendingFile)
+  afterPending.load()
+  assert.deepEqual(afterPending.todayTotals(TODAY), {
+    tokens: 12, inputTokens: 2, cacheReadTokens: 8, cacheWriteTokens: 0, outputTokens: 2, success: 1, failure: 0,
+  })
+  afterPending.dispose()
+})
+
+test('recordLive treats a breakdown-only event as non-empty and sanitizes invalid breakdown fields', async (t) => {
+  const dir = tempHome(t)
+  const file = join(dir, 'dsh-today-tokens', 'ledger.json')
+  writeLedger(file, { version: 5, sessions: {} })
+  const ledger = new TodayTokensLedger(file)
+  ledger.load()
+  ledger.recordLive('s', 1, 0, 0, 0, dayAt(0), {
+    inputTokens: 3,
+    cacheReadTokens: NaN,
+    cacheWriteTokens: -1,
+    outputTokens: '5',
+  })
+  assert.deepEqual(ledger.todayTotals(TODAY), {
+    tokens: 3, inputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 0, failure: 0,
+  })
+  // all-zero breakdown without tokens/success/failure is ignored
+  ledger.recordLive('s', 2, 0, 0, 0, dayAt(0), { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 })
+  assert.equal(ledger.todayTotals(TODAY).tokens, 3)
+  assert.equal(ledger.snapshot().sessions.s.maxSeq, 1)
+  await ledger.flush()
+  const raw = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(raw.sessions.s.days[TODAY], {
+    tokens: 3, inputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 0, failure: 0,
+  })
+  ledger.dispose()
 })

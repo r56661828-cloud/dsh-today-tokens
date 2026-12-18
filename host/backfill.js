@@ -47,7 +47,8 @@ export async function runPool(items, limit, worker) {
  * @param fromKey - `YYYY-MM-DD` window start (inclusive).
  * @param toKey - `YYYY-MM-DD` window end (inclusive).
  * @returns `{ days, maxSeq }`; `days` maps kept day keys to
- *   `{ tokens, success, failure }`, `maxSeq` is `null` without usable events.
+ *   `{ tokens, inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens,
+ *   success, failure }`, `maxSeq` is `null` without usable events.
  */
 export function foldSessionEventsByDay(events, inheritedEventCount, fromKey, toKey) {
   if (!Array.isArray(events)) return { days: {}, maxSeq: null }
@@ -76,6 +77,10 @@ export function foldSessionEventsByDay(events, inheritedEventCount, fromKey, toK
     const bucket = days[day] || emptyDay()
     days[day] = {
       tokens: bucket.tokens + totals.tokens,
+      inputTokens: bucket.inputTokens + totals.inputTokens,
+      cacheReadTokens: bucket.cacheReadTokens + totals.cacheReadTokens,
+      cacheWriteTokens: bucket.cacheWriteTokens + totals.cacheWriteTokens,
+      outputTokens: bucket.outputTokens + totals.outputTokens,
       success: bucket.success + totals.success,
       failure: bucket.failure + totals.failure,
     }

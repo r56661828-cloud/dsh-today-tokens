@@ -78,7 +78,7 @@ test('makeTodayRoute shape: exact, auth required, well-known path', () => {
 
 test('GET as owner returns the today snapshot with tokens, calls and no-store', async (t) => {
   const ledger = initializedLedger(t, {
-    version: 4,
+    version: 5,
     sessions: {
       s: {
         updatedAt: nowMs,
@@ -99,11 +99,17 @@ test('GET as owner returns the today snapshot with tokens, calls and no-store', 
   )
   assert.equal(body.days.length, 7)
   assert.equal(body.days[6].date, TODAY)
-  assert.deepEqual(body.days[6], { date: TODAY, tokens: 123, calls: 3, success: 2, failure: 1 })
+  assert.deepEqual(body.days[6], {
+    date: TODAY, tokens: 123, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 3, success: 2, failure: 1,
+  })
   for (let index = 0; index < 6; index += 1) {
     assert.deepEqual(body.days[index], {
       date: day(index - 6),
       tokens: 0,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      outputTokens: 0,
       calls: 0,
       success: 0,
       failure: 0,
@@ -190,7 +196,7 @@ test('the route returns 503 initializing when the readiness timeout expires befo
 
 test('an initialized ledger serves the route immediately without awaiting a slow background reconcile', async (t) => {
   const ledger = initializedLedger(t, {
-    version: 4,
+    version: 5,
     sessions: {
       s1: {
         updatedAt: nowMs,
@@ -305,6 +311,10 @@ test('apply wires the route, listens to session events and accumulates live toke
   assert.deepEqual(body.days[6], {
     date: TODAY,
     tokens: 170 + 5 + 30,
+    inputTokens: 100 + 5 + 30,
+    cacheReadTokens: 20,
+    cacheWriteTokens: 0,
+    outputTokens: 50,
     calls: 7,
     success: 5,
     failure: 2,
@@ -384,6 +394,10 @@ test('apply reconciles fresh logs on boot and dedupes live events queued during 
   assert.deepEqual(body.days[6], {
     date: TODAY,
     tokens: 541,
+    inputTokens: 541,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
     calls: 4,
     success: 3,
     failure: 1,
@@ -391,7 +405,7 @@ test('apply reconciles fresh logs on boot and dedupes live events queued during 
   ctx.effects.forEach((effect) => effect.dispose())
   const reloaded = new TodayTokensLedger(join(home, 'dsh-today-tokens', 'ledger.json'))
   reloaded.load()
-  assert.deepEqual(reloaded.todayTotals(TODAY), { tokens: 541, success: 3, failure: 1 })
+  assert.deepEqual(reloaded.todayTotals(TODAY), { tokens: 541, inputTokens: 541, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 3, failure: 1 })
   reloaded.dispose()
 })
 
@@ -424,8 +438,8 @@ test('a legacy v3 ledger stays servable when the boot rebuild fails', async (t) 
       { ok: true, date: TODAY, tokens: 100, calls: 2, success: 1, failure: 1 },
     )
     assert.equal(body.days.length, 7)
-    assert.deepEqual(body.days[6], { date: TODAY, tokens: 100, calls: 2, success: 1, failure: 1 })
-    assert.deepEqual(body.days[0], { date: day(-6), tokens: 106, calls: 8, success: 7, failure: 1 })
+    assert.deepEqual(body.days[6], { date: TODAY, tokens: 100, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 2, success: 1, failure: 1 })
+    assert.deepEqual(body.days[0], { date: day(-6), tokens: 106, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 8, success: 7, failure: 1 })
   } finally {
     console.warn = originalWarn
     ctx?.effects.forEach((effect) => effect.dispose())
@@ -488,4 +502,57 @@ test('resolveDshHome honors DSH_HOME and falls back to ~/.dsh', () => {
   assert.equal(resolveDshHome({ DSH_HOME: '/tmp/somewhere ' }), '/tmp/somewhere')
   assert.equal(resolveDshHome({}), join(homedir(), '.dsh'))
   assert.equal(resolveDshHome({ DSH_HOME: '   ' }), join(homedir(), '.dsh'))
+})
+
+test('GET returns the token breakdown on the snapshot top level and every day row', async (t) => {
+  const ledger = initializedLedger(t, {
+    version: 5,
+    sessions: {
+      s: {
+        updatedAt: nowMs,
+        maxSeq: 2,
+        days: {
+          [TODAY]: { tokens: 100, inputTokens: 50, cacheReadTokens: 30, cacheWriteTokens: 10, outputTokens: 10, success: 2, failure: 1 },
+        },
+      },
+    },
+  })
+  const route = makeTodayRoute(ledger)
+  const res = fakeRes()
+  await route.handler({ method: 'GET' }, res, { principal: { kind: 'owner' } })
+  const body = json(res)
+  assert.deepEqual(
+    {
+      inputTokens: body.inputTokens,
+      cacheReadTokens: body.cacheReadTokens,
+      cacheWriteTokens: body.cacheWriteTokens,
+      outputTokens: body.outputTokens,
+    },
+    { inputTokens: 50, cacheReadTokens: 30, cacheWriteTokens: 10, outputTokens: 10 },
+  )
+  assert.deepEqual(body.days[6], {
+    date: TODAY,
+    tokens: 100,
+    inputTokens: 50,
+    cacheReadTokens: 30,
+    cacheWriteTokens: 10,
+    outputTokens: 10,
+    calls: 3,
+    success: 2,
+    failure: 1,
+  })
+  for (let index = 0; index < 6; index += 1) {
+    assert.deepEqual(body.days[index], {
+      date: day(index - 6),
+      tokens: 0,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      outputTokens: 0,
+      calls: 0,
+      success: 0,
+      failure: 0,
+    })
+  }
+  ledger.dispose()
 })

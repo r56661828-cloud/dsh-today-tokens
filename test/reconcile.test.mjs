@@ -59,7 +59,7 @@ function fakeQuery({ snapshots = {}, listEvents, calls = [], listCalls = [], war
   return query
 }
 
-const baseState = (sessions) => ({ version: 4, sessions, days: {} })
+const baseState = (sessions) => ({ version: 5, sessions, days: {} })
 
 test('incremental reconcile skips unchanged updatedAt without listEvents or readSession', async () => {
   const updatedAt = atDay(0).getTime()
@@ -116,7 +116,7 @@ test('incremental reconcile reads a snapshot when updatedAt changed and replaces
   assert.deepEqual(result.sessions.s1, {
     updatedAt: newUpdatedAt,
     maxSeq: 8,
-    days: { [TODAY]: { tokens: 100, success: 2, failure: 0 } },
+    days: { [TODAY]: { tokens: 100, inputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 2, failure: 0 } },
   })
   assert.deepEqual(result.failures, [])
 })
@@ -396,9 +396,9 @@ test('fresh and legacy full rebuilds read every candidate snapshot and never cal
     assert.deepEqual(result.sessions.s1, {
       updatedAt,
       maxSeq: 3,
-      days: { [TODAY]: { tokens: 10, success: 1, failure: 0 } },
+      days: { [TODAY]: { tokens: 10, inputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 } },
     })
-    assert.deepEqual(result.sessions.s2.days[TODAY], { tokens: 0, success: 0, failure: 1 })
+    assert.deepEqual(result.sessions.s2.days[TODAY], { tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 0, failure: 1 })
   }
 })
 

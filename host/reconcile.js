@@ -4,10 +4,10 @@
  * only the sessions that need attention.
  *
  * Two modes exist:
- * - `incremental` (valid v4 ledger): skip unchanged sessions, use the
+ * - `incremental` (valid v5 ledger): skip unchanged sessions, use the
  *   lightweight `listEvents` metadata to skip snapshots when no counting event
  *   is new, otherwise replace just that session's partition.
- * - `fresh` / `legacy` (new, corrupt or pre-v4 ledger): read every window
+ * - `fresh` / `legacy` (new, corrupt or pre-v5 ledger): read every window
  *   candidate snapshot and build a fresh session map; the caller decides
  *   whether it may be adopted.
  * @module dsh-today-tokens/host/reconcile
@@ -93,7 +93,7 @@ function looksTruncated(entry, metaMaxSeq) {
  * Execute one reconcile pass. Missing services soft-fail as
  * `unavailable`; listing failures as `listingFailed`; individual session
  * failures stay isolated in `failures` and never discard other sessions.
- * @param options - `state` (current v4 ledger), `mode`
+ * @param options - `state` (current v5 ledger), `mode`
  *   (`incremental`|`fresh`|`legacy`), `controller`, `query`, `todayKey`,
  *   `signal`, `log`, `concurrency`, and the optional incremental callbacks
  *   `onSession` / `onMetadata` (called as each session settles so a slow

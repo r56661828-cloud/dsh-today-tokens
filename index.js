@@ -4,8 +4,8 @@
  * It owns one durable, rebuildable ledger — per-session day partitions for the
  * recent display window under `<dshHome>/dsh-today-tokens/ledger.json`, with
  * day totals derived as their sum. A background single-flight reconcile keeps
- * it aligned with the host's session logs (incremental on valid v4 ledgers,
- * one full rebuild after a fresh/corrupt install or a v1-v3 migration), while
+ * it aligned with the host's session logs (incremental on valid v5 ledgers,
+ * one full rebuild after a fresh/corrupt install or a v1-v4 migration), while
  * live `session/event` events update it immediately outside passes. The
  * owner-only GET route serves the in-memory snapshot; it only waits for
  * initialization on a fresh/corrupt ledger with no old data to show.
@@ -96,7 +96,7 @@ export function apply(ctx, options = {}) {
       const id = session !== null && typeof session === 'object' && typeof session.id === 'string'
         ? session.id
         : null
-      ledger.recordLive(id, event.seq, totals.tokens, totals.success, totals.failure, eventTimeOf(event))
+      ledger.recordLive(id, event.seq, totals.tokens, totals.success, totals.failure, eventTimeOf(event), totals)
     } catch (error) {
       console.warn(TAG, 'usage listener failed', error)
     }

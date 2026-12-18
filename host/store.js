@@ -3,9 +3,9 @@
  *
  * One file per profile: `<dshHome>/dsh-today-tokens/ledger.json`. The ledger
  * is a rebuildable projection of the host's session logs: per-session
- * partitions in memory and on disk (v4), with `days` derived as their sum.
+ * partitions in memory and on disk (v5), with `days` derived as their sum.
  * Boot reconcile is incremental except for a fresh/corrupt install or a
- * pre-v4 migration, which rebuild in full. Live events are queued while a
+ * pre-v5 migration (v1-v4), which rebuild in full. Live events are queued while a
  * pass runs and merged afterwards with per-snapshot sequence dedupe. Writes
  * are debounced and atomic (temp file + rename), and every IO error is a
  * `warn` — a broken disk must never break a live session.
@@ -91,6 +91,20 @@ function isPositive(value) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
 
+/** Sanitize the four mutually exclusive token breakdown fields. */
+function breakdownOf(source) {
+  const amount = (field) => {
+    const value = source !== null && typeof source === 'object' ? source[field] : undefined
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+  }
+  return {
+    inputTokens: amount('inputTokens'),
+    cacheReadTokens: amount('cacheReadTokens'),
+    cacheWriteTokens: amount('cacheWriteTokens'),
+    outputTokens: amount('outputTokens'),
+  }
+}
+
 /** Clamp a date to a real `Date`; anything unusable becomes now. */
 function validDate(value) {
   return value instanceof Date && !Number.isNaN(value.getTime()) ? value : new Date()
@@ -160,9 +174,9 @@ export class TodayTokensLedger {
 
   /**
    * Load the file from disk. Missing files and corrupt documents start an
-   * uninitialized fresh ledger; v1-v3 documents migrate to `legacyDays` and
-   * are immediately servable; v4 is served immediately. Read/parse failures
-   * are warned and swallowed.
+   * uninitialized fresh ledger; v1-v4 documents migrate to `legacyDays` and
+   * are immediately servable while a full rebuild recovers the breakdown;
+   * v5 is served immediately. Read/parse failures are warned and swallowed.
    * @param todayKey - local today, injectable for tests.
    * @returns this ledger.
    */
@@ -183,8 +197,8 @@ export class TodayTokensLedger {
 
   /**
    * Install a parsed state and derive its startup mode.
-   * @param mode - `v4`, `legacy` or `corrupt`.
-   * @param ledger - sanitized v4 ledger.
+   * @param mode - `v5`, `v4`, `legacy` or `corrupt`.
+   * @param ledger - sanitized v5 ledger.
    */
   applyLoadedState(mode, ledger, todayKey = localDateKey(this.clock())) {
     this.ledger = ledger
@@ -192,10 +206,10 @@ export class TodayTokensLedger {
     this.pending = []
     this.passAdopted = {}
     this.passWindow = null
-    if (mode === 'v4') {
+    if (mode === 'v5') {
       this.mode = 'incremental'
       this.initialized = true
-    } else if (mode === 'legacy') {
+    } else if (mode === 'legacy' || mode === 'v4') {
       this.mode = 'legacy'
       this.initialized = true
     } else {
@@ -613,9 +627,11 @@ export class TodayTokensLedger {
    * @param success - successful calls represented (default 0).
    * @param failure - failed calls represented (default 0).
    * @param now - date owning the record; defaults to now.
+   * @param breakdown - optional `{ inputTokens, cacheReadTokens,
+   *   cacheWriteTokens, outputTokens }` (or a totals object carrying them).
    */
-  record(tokens, success = 0, failure = 0, now = new Date()) {
-    this.recordLive(null, null, tokens, success, failure, now)
+  record(tokens, success = 0, failure = 0, now = new Date(), breakdown = null) {
+    this.recordLive(null, null, tokens, success, failure, now, breakdown)
   }
 
   /**
@@ -629,9 +645,13 @@ export class TodayTokensLedger {
    * @param success - successful calls represented (default 0).
    * @param failure - failed calls represented (default 0).
    * @param now - date owning the record; defaults to now.
+   * @param breakdown - optional token breakdown fields (or totals object).
    */
-  recordLive(sessionId, seq, tokens, success = 0, failure = 0, now = new Date()) {
-    const tokenAmount = isPositive(tokens) ? tokens : 0
+  recordLive(sessionId, seq, tokens, success = 0, failure = 0, now = new Date(), breakdown = null) {
+    const parts = breakdownOf(breakdown)
+    const detailSum = parts.inputTokens + parts.cacheReadTokens + parts.cacheWriteTokens + parts.outputTokens
+    const suppliedTokens = isPositive(tokens) ? tokens : 0
+    const tokenAmount = detailSum > 0 ? detailSum : suppliedTokens
     const successAmount = isPositive(success) ? success : 0
     const failureAmount = isPositive(failure) ? failure : 0
     if (tokenAmount === 0 && successAmount === 0 && failureAmount === 0) return
@@ -643,6 +663,7 @@ export class TodayTokensLedger {
         sessionId: id,
         seq: seqNumber,
         tokens: tokenAmount,
+        ...parts,
         success: successAmount,
         failure: failureAmount,
         at: validDate(now),
@@ -656,6 +677,7 @@ export class TodayTokensLedger {
       sessionId: id,
       seq: seqNumber,
       tokens: tokenAmount,
+      ...parts,
       success: successAmount,
       failure: failureAmount,
       at: validDate(now),
@@ -676,7 +698,8 @@ export class TodayTokensLedger {
   /**
    * The accumulated totals of one calendar day.
    * @param dateKey - `YYYY-MM-DD`; defaults to the local today.
-   * @returns `{ tokens, success, failure }`.
+   * @returns `{ tokens, inputTokens, cacheReadTokens, cacheWriteTokens,
+   *   outputTokens, success, failure }`.
    */
   todayTotals(dateKey) {
     const todayKey = localDateKey(this.clock())
@@ -688,7 +711,8 @@ export class TodayTokensLedger {
    * The most recent `count` calendar days ending today, oldest first, missing
    * days zero-filled — the chart's data, straight from the ledger.
    * @param count - window size (default `RECENT_DAYS`).
-   * @returns `[{ date, tokens, calls, success, failure }, ...]`.
+   * @returns `[{ date, tokens, inputTokens, cacheReadTokens, cacheWriteTokens,
+   *   outputTokens, calls, success, failure }, ...]`.
    */
   recent(count = RECENT_DAYS) {
     const todayKey = localDateKey(this.clock())
@@ -700,7 +724,8 @@ export class TodayTokensLedger {
    * The one-date read snapshot used by the HTTP route: reads the local date
    * exactly once, then derives the top-level today totals and the 7-day array
    * from the same in-memory aggregate.
-   * @returns `{ date, tokens, calls, success, failure, days }`.
+   * @returns `{ date, tokens, inputTokens, cacheReadTokens, cacheWriteTokens,
+   *   outputTokens, calls, success, failure, days }`.
    */
   snapshotToday() {
     const date = localDateKey(this.clock())
@@ -709,6 +734,10 @@ export class TodayTokensLedger {
     return {
       date,
       tokens: totals.tokens,
+      inputTokens: totals.inputTokens,
+      cacheReadTokens: totals.cacheReadTokens,
+      cacheWriteTokens: totals.cacheWriteTokens,
+      outputTokens: totals.outputTokens,
       calls: totals.success + totals.failure,
       success: totals.success,
       failure: totals.failure,

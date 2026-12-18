@@ -154,6 +154,8 @@ window.__ModuleLoader__.load({
       'font-variant-numeric:tabular-nums;}',
       '.dtt-tooltip-label{color:var(--dsw-alias-label-tertiary);}',
       '.dtt-tooltip-failure{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-primary));}',
+      '.dtt-tooltip-note{color:var(--dsw-alias-label-tertiary);font-style:italic;}',
+      '.dtt-tooltip-divider{height:1px;flex:none;margin:calc(4px * var(--dtt-fit, 1)) 0;background:var(--dsw-alias-border-l2,rgba(128,128,128,0.25));}',
       '.dtt-tooltip-visible{opacity:1;visibility:visible;',
       'transition:opacity 200ms cubic-bezier(0.23,1,0.32,1) 0s,visibility 0s linear 0s;}',
       // All-zero empty state: the same scaled view-height box as the chart
@@ -172,15 +174,15 @@ window.__ModuleLoader__.load({
       // than the chart view; wheel/trackpad/touch scrolling still works.
       '.dtt-details-scroll{width:100%;overflow-x:auto;scrollbar-width:none;}',
       '.dtt-details-scroll::-webkit-scrollbar{display:none;}',
-      // A min-width keeps the six columns readable on narrow screens,
+      // A min-width keeps the eleven columns readable on narrow screens,
       // where the scroll wrapper takes over instead of squeezing them.
-      '.dtt-table{width:100%;min-width:calc(620px * var(--dtt-fit, 1));border-collapse:collapse;font-size:calc(12px * var(--dtt-fit, 1));line-height:calc(18px * var(--dtt-fit, 1));}',
-      '.dtt-table th{box-sizing:border-box;height:calc((var(--dtt-view-height) - 2px) / 9);padding:0 calc(12px * var(--dtt-fit, 1));font-size:calc(11px * var(--dtt-fit, 1));line-height:calc(16px * var(--dtt-fit, 1));font-weight:500;letter-spacing:0.02em;',
+      '.dtt-table{width:100%;min-width:calc(900px * var(--dtt-fit, 1));border-collapse:collapse;font-size:calc(12px * var(--dtt-fit, 1));line-height:calc(18px * var(--dtt-fit, 1));}',
+      '.dtt-table th{box-sizing:border-box;height:calc((var(--dtt-view-height) - 2px) / 9);padding:0 calc(10px * var(--dtt-fit, 1));font-size:calc(11px * var(--dtt-fit, 1));line-height:calc(16px * var(--dtt-fit, 1));font-weight:500;letter-spacing:0.02em;',
       'text-align:start;color:var(--dsw-alias-label-tertiary);color:color-mix(in srgb,var(--dsw-alias-label-tertiary) 78%,transparent);',
       'border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.25));',
       'background:color-mix(in srgb,var(--dsw-alias-label-primary,#fff) 2%,transparent);}',
       '.dtt-table th.dtt-th-num{text-align:end;}',
-      '.dtt-table td{box-sizing:border-box;height:calc((var(--dtt-view-height) - 2px) / 9);padding:0 calc(12px * var(--dtt-fit, 1));border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.12));',
+      '.dtt-table td{box-sizing:border-box;height:calc((var(--dtt-view-height) - 2px) / 9);padding:0 calc(10px * var(--dtt-fit, 1));border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,0.12));',
       'border-bottom-color:color-mix(in srgb,var(--dsw-alias-border-l2,rgba(128,128,128,0.25)) 55%,transparent);',
       'color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;',
       'transition:background-color 130ms ease,box-shadow 130ms ease;}',
@@ -204,7 +206,7 @@ window.__ModuleLoader__.load({
       '}',
       '.dtt-table tbody tr:last-child td{border-bottom:none;}',
       // The 7-day total row closes the table at the same 30px row height.
-      '.dtt-table tfoot th,.dtt-table tfoot td{box-sizing:border-box;height:calc((var(--dtt-view-height) - 2px) / 9);padding:0 calc(12px * var(--dtt-fit, 1));',
+      '.dtt-table tfoot th,.dtt-table tfoot td{box-sizing:border-box;height:calc((var(--dtt-view-height) - 2px) / 9);padding:0 calc(10px * var(--dtt-fit, 1));',
       'background:color-mix(in srgb,var(--dsw-alias-label-primary,#fff) 3%,transparent);',
       'font-weight:600;color:var(--dsw-alias-label-primary);border-bottom:none;}',
       '.dtt-table tfoot th{text-align:start;}',

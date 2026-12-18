@@ -22,10 +22,30 @@ test('foldSessionEventsByDay sums usage, successes and failures per local day in
   ]
   const fold = foldSessionEventsByDay(events, 0, '2026-12-10', '2026-12-15')
   assert.deepEqual(fold.days, {
-    '2026-12-10': { tokens: 24, success: 4, failure: 2 },
-    '2026-12-15': { tokens: 7, success: 1, failure: 0 },
+    '2026-12-10': { tokens: 24, inputTokens: 15, cacheReadTokens: 3, cacheWriteTokens: 2, outputTokens: 4, success: 4, failure: 2 },
+    '2026-12-15': { tokens: 7, inputTokens: 7, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 },
   })
   assert.equal(fold.maxSeq, 10) // spans every non-inherited event, in and out of the window
+})
+
+test('foldSessionEventsByDay accumulates the token breakdown and never adds reasoningTokens', () => {
+  const events = [
+    usageEvent(at(2026, 12, 15, 8), 1, { inputTokens: 10, cacheReadTokens: 4, cacheWriteTokens: 2, outputTokens: 3, reasoningTokens: 999 }),
+    usageEvent(at(2026, 12, 15, 9), 2, { inputTokens: 5, outputTokens: 1 }),
+    event(at(2026, 12, 15, 9), 3, 'assistant/attempt', {}),
+    event(at(2026, 12, 15, 10), 4, 'compaction/summary', { llmStreamCall: true, usage: { inputTokens: 7, cacheReadTokens: 3 } }),
+    event(at(2026, 12, 15, 11), 5, 'session/title-llm-request', {}),
+  ]
+  const fold = foldSessionEventsByDay(events, 0, '2026-12-15', '2026-12-15')
+  assert.deepEqual(fold.days['2026-12-15'], {
+    tokens: 35,
+    inputTokens: 22,
+    cacheReadTokens: 7,
+    cacheWriteTokens: 2,
+    outputTokens: 4,
+    success: 4,
+    failure: 1,
+  })
 })
 
 test('foldSessionEventsByDay skips the first inheritedEventCount fork events and treats invalid counts as 0', () => {
@@ -35,12 +55,12 @@ test('foldSessionEventsByDay skips the first inheritedEventCount fork events and
   ]
   const own = [usageEvent(at(2026, 12, 15, 9), 3, { inputTokens: 50 })]
   assert.deepEqual(foldSessionEventsByDay([...inherited, ...own], 2, '2026-12-15', '2026-12-15'), {
-    days: { '2026-12-15': { tokens: 50, success: 1, failure: 0 } },
+    days: { '2026-12-15': { tokens: 50, inputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 } },
     maxSeq: 3,
   })
   for (const bad of [undefined, null, -2, NaN, '2', 1.5]) {
     assert.deepEqual(foldSessionEventsByDay(own, bad, '2026-12-15', '2026-12-15'), {
-      days: { '2026-12-15': { tokens: 50, success: 1, failure: 0 } },
+      days: { '2026-12-15': { tokens: 50, inputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 } },
       maxSeq: 3,
     })
   }
@@ -60,7 +80,7 @@ test('foldSessionEventsByDay handles compaction/title/attempt rules and missing 
     event(at(2026, 12, 15, 10), 10, 'session/title-llm-request', {}),
   ]
   assert.deepEqual(foldSessionEventsByDay(events, 0, '2026-12-15', '2026-12-15'), {
-    days: { '2026-12-15': { tokens: 39, success: 5, failure: 2 } },
+    days: { '2026-12-15': { tokens: 39, inputTokens: 39, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 5, failure: 2 } },
     maxSeq: 10,
   })
 })
@@ -74,7 +94,7 @@ test('foldSessionEventsByDay ignores malformed events and unusable times', () =>
     usageEvent(at(2026, 12, 15, 10), 6, { inputTokens: 11 }),
   ]
   assert.deepEqual(foldSessionEventsByDay(events, 0, '2026-12-15', '2026-12-15'), {
-    days: { '2026-12-15': { tokens: 11, success: 2, failure: 0 } },
+    days: { '2026-12-15': { tokens: 11, inputTokens: 11, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 2, failure: 0 } },
     maxSeq: 6,
   })
 })
@@ -85,11 +105,11 @@ test('foldSessionEventsByDay returns an empty fold for non-array logs and tolera
   }
   const events = [usageEvent(at(2026, 12, 10, 8), 1, { inputTokens: 10 })]
   assert.deepEqual(foldSessionEventsByDay(events, 0, '2026-12-10', undefined).days, {
-    '2026-12-10': { tokens: 10, success: 1, failure: 0 },
+    '2026-12-10': { tokens: 10, inputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 },
   })
   assert.deepEqual(foldSessionEventsByDay(events, 0, undefined, '2026-12-09').days, {})
   assert.deepEqual(foldSessionEventsByDay(events, 0, undefined, undefined).days, {
-    '2026-12-10': { tokens: 10, success: 1, failure: 0 },
+    '2026-12-10': { tokens: 10, inputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 },
   })
 })
 
@@ -98,7 +118,7 @@ test('foldSessionEventsByDay treats an impossible bound as open-ended instead of
   // an impossible lower bound is ignored (open-ended below), while a valid
   // upper bound before the event still filters it out
   assert.deepEqual(foldSessionEventsByDay(events, 0, '2026-02-30', '2026-12-30').days, {
-    '2026-12-10': { tokens: 10, success: 1, failure: 0 },
+    '2026-12-10': { tokens: 10, inputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 },
   })
   assert.deepEqual(foldSessionEventsByDay(events, 0, '2026-02-30', '2026-12-09').days, {})
   assert.equal(foldSessionEventsByDay(events, 0, '2026-02-30', '2026-12-30').maxSeq, 1)

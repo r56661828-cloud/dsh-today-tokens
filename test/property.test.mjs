@@ -117,9 +117,13 @@ function foldReference(log) {
     if (Number.isNaN(time.getTime())) continue
     const key = localDateKey(time)
     if (!isInWindow(key, TODAY)) continue
-    const bucket = days[key] || { tokens: 0, success: 0, failure: 0 }
+    const bucket = days[key] || { tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 0, failure: 0 }
     days[key] = {
       tokens: bucket.tokens + totals.tokens,
+      inputTokens: bucket.inputTokens + totals.inputTokens,
+      cacheReadTokens: bucket.cacheReadTokens + totals.cacheReadTokens,
+      cacheWriteTokens: bucket.cacheWriteTokens + totals.cacheWriteTokens,
+      outputTokens: bucket.outputTokens + totals.outputTokens,
       success: bucket.success + totals.success,
       failure: bucket.failure + totals.failure,
     }
@@ -130,9 +134,13 @@ function foldReference(log) {
 function addDays(target, days) {
   for (const key of Object.keys(days)) {
     const day = days[key]
-    const bucket = target[key] || { tokens: 0, success: 0, failure: 0 }
+    const bucket = target[key] || { tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 0, failure: 0 }
     target[key] = {
       tokens: bucket.tokens + day.tokens,
+      inputTokens: bucket.inputTokens + day.inputTokens,
+      cacheReadTokens: bucket.cacheReadTokens + day.cacheReadTokens,
+      cacheWriteTokens: bucket.cacheWriteTokens + day.cacheWriteTokens,
+      outputTokens: bucket.outputTokens + day.outputTokens,
       success: bucket.success + day.success,
       failure: bucket.failure + day.failure,
     }
@@ -255,7 +263,7 @@ async function runScenario(seed) {
 
   let store
   try {
-    const initialMode = pick(rng, ['fresh', 'legacy', 'v4'])
+    const initialMode = pick(rng, ['fresh', 'legacy', 'v5'])
     if (initialMode === 'legacy') {
       mkdirSync(join(file, '..'), { recursive: true })
       writeFileSync(file, JSON.stringify({
@@ -266,7 +274,7 @@ async function runScenario(seed) {
           [dayKey(-20)]: { tokens: 500, success: 5, failure: 5 },
         },
       }))
-    } else if (initialMode === 'v4') {
+    } else if (initialMode === 'v5') {
       const sessions = {}
       for (const id of Object.keys(logs)) {
         const log = logs[id]
@@ -276,14 +284,14 @@ async function runScenario(seed) {
         sessions[id] = { updatedAt: log.updatedAt, maxSeq: fold.maxSeq, days: fold.days }
       }
       mkdirSync(join(file, '..'), { recursive: true })
-      writeFileSync(file, JSON.stringify({ version: 4, sessions }))
+      writeFileSync(file, JSON.stringify({ version: 5, sessions }))
     }
     store = new TodayTokensLedger(file, { clock: CLOCK, maxRetries: 0, debounceMs: 60000 })
     store.load()
     assertInvariant(store)
 
     const withListEvents = rng() < 0.7
-    if (initialMode !== 'v4') {
+    if (initialMode !== 'v5') {
       const candidates = nonBlankIds()
       const failing = new Set()
       if (candidates.length > 0 && rng() < 0.5) failing.add(pick(rng, candidates))
@@ -301,7 +309,7 @@ async function runScenario(seed) {
       if (notify) {
         const totals = eventTotals(event.type, event.data)
         if (totals !== null) {
-          store.recordLive(id, seq, totals.tokens, totals.success, totals.failure, event.time)
+          store.recordLive(id, seq, totals.tokens, totals.success, totals.failure, event.time, totals)
         }
       }
       return event
@@ -320,11 +328,15 @@ async function runScenario(seed) {
         const success = rng() < 0.6 ? 1 : 0
         const failure = rng() < 0.3 ? 1 : 0
         const when = atDay(0, 10, 5)
-        store.record(tokens, success, failure, when)
+        store.record(tokens, success, failure, when, { inputTokens: tokens })
         const key = localDateKey(when)
-        const bucket = syntheticRef[key] || { tokens: 0, success: 0, failure: 0 }
+        const bucket = syntheticRef[key] || { tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 0, failure: 0 }
         syntheticRef[key] = {
           tokens: bucket.tokens + tokens,
+          inputTokens: bucket.inputTokens + tokens,
+          cacheReadTokens: bucket.cacheReadTokens,
+          cacheWriteTokens: bucket.cacheWriteTokens,
+          outputTokens: bucket.outputTokens,
           success: bucket.success + success,
           failure: bucket.failure + failure,
         }
@@ -420,7 +432,7 @@ async function runScenario(seed) {
     const snapshot = reloaded.snapshotToday()
     assert.equal(snapshot.date, TODAY)
     assert.deepEqual(snapshot.days, recentDays({ days: refDays }, TODAY, 7), `seed ${seed}: recent days`)
-    const todayRef = refDays[TODAY] || { tokens: 0, success: 0, failure: 0 }
+    const todayRef = refDays[TODAY] || { tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 0, failure: 0 }
     assert.equal(snapshot.tokens, todayRef.tokens)
     assert.equal(snapshot.calls, todayRef.success + todayRef.failure)
     assert.equal(snapshot.success, todayRef.success)
@@ -428,10 +440,18 @@ async function runScenario(seed) {
     assert.deepEqual(snapshot.days[6], {
       date: TODAY,
       tokens: todayRef.tokens,
+      inputTokens: todayRef.inputTokens,
+      cacheReadTokens: todayRef.cacheReadTokens,
+      cacheWriteTokens: todayRef.cacheWriteTokens,
+      outputTokens: todayRef.outputTokens,
       calls: todayRef.success + todayRef.failure,
       success: todayRef.success,
       failure: todayRef.failure,
     })
+    assert.equal(snapshot.inputTokens, todayRef.inputTokens)
+    assert.equal(snapshot.cacheReadTokens, todayRef.cacheReadTokens)
+    assert.equal(snapshot.cacheWriteTokens, todayRef.cacheWriteTokens)
+    assert.equal(snapshot.outputTokens, todayRef.outputTokens)
     reloaded.dispose()
   } finally {
     if (store !== undefined) store.dispose()

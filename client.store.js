@@ -26,7 +26,8 @@ window.__ModuleLoader__.load({
      * Parse the route's `days` array into chart-ready rows: date strings are
      * validated, amounts must be finite non-negative numbers (anything else
      * counts as 0), `calls` falls back to `success + failure` when missing,
-     * and the rows are sorted oldest → newest. A non-array body yields `null`
+     * the four token breakdown fields default to 0, and the rows are sorted
+     * oldest → newest. A non-array body yields `null`
      * so the modal can degrade to its empty state instead of guessing.
      * @param raw - the `body.days` value, anything.
      * @returns the parsed rows or `null`.
@@ -43,6 +44,10 @@ window.__ModuleLoader__.load({
         rows.push({
           date: item.date,
           tokens: number(item.tokens),
+          inputTokens: number(item.inputTokens),
+          cacheReadTokens: number(item.cacheReadTokens),
+          cacheWriteTokens: number(item.cacheWriteTokens),
+          outputTokens: number(item.outputTokens),
           calls: number(item.calls) || success + failure,
           success,
           failure,
@@ -60,7 +65,7 @@ window.__ModuleLoader__.load({
         const left = a[index]
         const right = b[index]
         if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false
-        for (const field of ['date', 'tokens', 'calls', 'success', 'failure']) {
+        for (const field of ['date', 'tokens', 'inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'calls', 'success', 'failure']) {
           if (left[field] !== right[field]) return false
         }
       }
@@ -85,6 +90,10 @@ window.__ModuleLoader__.load({
       let snapshot = {
         status: 'loading',
         tokens: null,
+        inputTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        outputTokens: null,
         calls: null,
         success: null,
         failure: null,
@@ -108,6 +117,8 @@ window.__ModuleLoader__.load({
       function emit(next) {
         const before = snapshot
         if (next.status === before.status && next.tokens === before.tokens && next.calls === before.calls
+          && next.inputTokens === before.inputTokens && next.cacheReadTokens === before.cacheReadTokens
+          && next.cacheWriteTokens === before.cacheWriteTokens && next.outputTokens === before.outputTokens
           && next.success === before.success && next.failure === before.failure && next.date === before.date
           && next.updatedAt === before.updatedAt && next.stale === before.stale
           && daysEqual(next.days, before.days)) return
@@ -130,9 +141,14 @@ window.__ModuleLoader__.load({
           const body = await response.json()
           if (!body || body.ok !== true) throw new Error('bad body')
           const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+          const amount = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0)
           emit({
             status: 'ready',
             tokens: number(body.tokens),
+            inputTokens: amount(body.inputTokens),
+            cacheReadTokens: amount(body.cacheReadTokens),
+            cacheWriteTokens: amount(body.cacheWriteTokens),
+            outputTokens: amount(body.outputTokens),
             calls: number(body.calls),
             success: number(body.success),
             failure: number(body.failure),

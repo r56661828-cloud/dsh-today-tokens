@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
     const TOOLTIP_FALLBACK_WIDTH = 150
 
     /** Conservative fallback height for a tooltip that cannot be measured yet. */
-    const TOOLTIP_FALLBACK_HEIGHT = 110
+    const TOOLTIP_FALLBACK_HEIGHT = 120
 
     /** Gap between the pointer and the tooltip's near edge, in CSS pixels. */
     const TOOLTIP_GAP = 12
@@ -456,6 +456,65 @@ window.__ModuleLoader__.load({
       return { width: TOOLTIP_FALLBACK_WIDTH, height: TOOLTIP_FALLBACK_HEIGHT }
     }
 
+    /** A finite non-negative token amount; anything else counts as 0. */
+    function nonNegativeAmount(value) {
+      return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+    }
+
+    /**
+     * The share of input tokens served from cache:
+     * cacheRead / (input + cacheRead + cacheWrite). Returns `null` when the
+     * denominator is zero or not finite; invalid/missing fields count as 0.
+     * @param inputTokens - uncached input tokens, anything.
+     * @param cacheReadTokens - cache-hit input tokens, anything.
+     * @param cacheWriteTokens - cache-write input tokens, anything.
+     * @returns the rate in `[0, 1]`, or `null` for an empty denominator.
+     */
+    function cacheHitRate(inputTokens, cacheReadTokens, cacheWriteTokens) {
+      const input = nonNegativeAmount(inputTokens)
+      const cacheRead = nonNegativeAmount(cacheReadTokens)
+      const cacheWrite = nonNegativeAmount(cacheWriteTokens)
+      const denominator = input + cacheRead + cacheWrite
+      if (!Number.isFinite(denominator) || denominator <= 0) return null
+      const rate = cacheRead / denominator
+      return Number.isFinite(rate) ? rate : null
+    }
+
+    /**
+     * The cache hit rate of one parsed day row.
+     * @param day - a day row with the breakdown fields, or anything.
+     * @returns the rate in `[0, 1]`, or `null` without usable input tokens.
+     */
+    function cacheHitRateOf(day) {
+      if (day === null || typeof day !== 'object') return null
+      return cacheHitRate(day.inputTokens, day.cacheReadTokens, day.cacheWriteTokens)
+    }
+
+    /**
+     * Whether a day row's token breakdown is known. A zero-token day is a
+     * real zero day; a positive-token day whose four breakdown fields are
+     * all zero is a legacy row waiting for the background backfill.
+     * @param day - a day row with the breakdown fields, or anything.
+     * @returns `false` only for the legacy unknown shape, `true` otherwise.
+     */
+    function dayBreakdownKnown(day) {
+      if (day === null || typeof day !== 'object') return true
+      const tokens = nonNegativeAmount(day.tokens)
+      const detailSum = nonNegativeAmount(day.inputTokens) + nonNegativeAmount(day.cacheReadTokens)
+        + nonNegativeAmount(day.cacheWriteTokens) + nonNegativeAmount(day.outputTokens)
+      return !(tokens > 0 && detailSum === 0)
+    }
+
+    /**
+     * Format a rate with the same one-decimal percent convention as the
+     * success rate (`95%`, `99.2%`); null/unusable renders as `—`.
+     */
+    function formatRatePercent(rate) {
+      return typeof rate === 'number' && Number.isFinite(rate)
+        ? `${Number((rate * 100).toFixed(1))}%`
+        : '—'
+    }
+
     /**
      * The tooltip's placement around the pointer inside the chart container:
      * at the pointer's upper right by default (bottom edge `gap` px above
@@ -776,7 +835,7 @@ window.__ModuleLoader__.load({
         const safeCount = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
         const percentText = (success, failure) => {
           const rate = gauge.successRate(success, failure)
-          return rate === null ? '—' : `${Number((rate * 100).toFixed(1))}%`
+          return formatRatePercent(rate)
         }
         const rateText = ready ? percentText(safeCount(totals.success), safeCount(totals.failure)) : '—'
         const clock = ready && typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
@@ -794,6 +853,11 @@ window.__ModuleLoader__.load({
         const totalCalls = sumDays('calls')
         const totalSuccess = sumDays('success')
         const totalFailure = sumDays('failure')
+        const totalInputMiss = sumDays('inputTokens')
+        const totalInputHit = sumDays('cacheReadTokens')
+        const totalCacheWrite = sumDays('cacheWriteTokens')
+        const totalOutput = sumDays('outputTokens')
+        const totalBreakdownKnown = days.every((day) => dayBreakdownKnown(day))
         const avgTokens = days.length > 0 ? Math.round(totalTokens / days.length) : 0
         const weekRateText = percentText(totalSuccess, totalFailure)
         const deltaFor = (field) => {
@@ -1413,8 +1477,9 @@ window.__ModuleLoader__.load({
           } catch { /* hover is best effort */ }
         }
 
-        // The hover tooltip: DOM text with the exact values, riding the
-        // pointer (at its upper right, flipped to the upper left when the
+        // The hover tooltip: DOM text with compact token amounts and exact
+        // counters, riding the pointer (at its upper right, flipped to the
+        // upper left when the
         // right side would overflow). Horizontally it stays clamped inside
         // the chart container; vertically it may rise past the chart into
         // the dialog's summary/legend area, floored by the visible dialog
@@ -1438,6 +1503,17 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dtt-tooltip-label' }, label),
           h('span', { className: 'dtt-tooltip-value' + (failure ? ' dtt-tooltip-failure' : '') }, value),
         )
+        const tooltipParts = tooltipDay === null || typeof tooltipDay !== 'object'
+          ? null
+          : {
+            inputTokens: nonNegativeAmount(tooltipDay.inputTokens),
+            cacheReadTokens: nonNegativeAmount(tooltipDay.cacheReadTokens),
+            cacheWriteTokens: nonNegativeAmount(tooltipDay.cacheWriteTokens),
+            outputTokens: nonNegativeAmount(tooltipDay.outputTokens),
+          }
+        // A zero-token day is known to be truly zero; a positive-token day
+        // with no breakdown is a legacy row waiting for the background backfill.
+        const tooltipDetailKnown = tooltipParts !== null && dayBreakdownKnown(tooltipDay)
         const size = tooltipMetrics
         const placement = tooltipPlacement(
           pointerState.x,
@@ -1462,7 +1538,21 @@ window.__ModuleLoader__.load({
               ? t('todayDate', { d: format.formatMonthDay(tooltipDay.date) })
               : format.formatMonthDay(tooltipDay.date),
           ),
-          tooltipRow(t('colTokens'), format.formatExact(tooltipDay.tokens)),
+          tooltipRow(t('colTokens'), format.formatCompact(tooltipDay.tokens)),
+          ...(tooltipDetailKnown
+            ? [
+              tooltipRow(t('tooltipInputMiss'), format.formatCompact(tooltipParts.inputTokens)),
+              tooltipRow(t('tooltipInputHit'), format.formatCompact(tooltipParts.cacheReadTokens)),
+              ...(tooltipParts.cacheWriteTokens > 0
+                ? [tooltipRow(t('tooltipCacheWrite'), format.formatCompact(tooltipParts.cacheWriteTokens))]
+                : []),
+              tooltipRow(t('tooltipOutput'), format.formatCompact(tooltipParts.outputTokens)),
+              tooltipRow(t('tooltipCacheHitRate'), formatRatePercent(cacheHitRateOf(tooltipDay))),
+            ]
+            : [
+              h('div', { className: 'dtt-tooltip-note' }, t('tooltipBackfilling')),
+            ]),
+          h('div', { className: 'dtt-tooltip-divider', 'aria-hidden': 'true' }),
           tooltipRow(t('colCalls'), format.formatExact(tooltipDay.calls)),
           tooltipRow(t('colSuccess'), format.formatExact(tooltipDay.success)),
           tooltipRow(t('colFailure'), format.formatExact(tooltipDay.failure), true),
@@ -1519,6 +1609,11 @@ window.__ModuleLoader__.load({
                 h('thead', null, h('tr', null,
                   h('th', { scope: 'col' }, t('colDate')),
                   h('th', { scope: 'col', className: 'dtt-th-num' }, t('colTokens')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('tooltipInputMiss')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('tooltipInputHit')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('tooltipCacheWrite')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('tooltipOutput')),
+                  h('th', { scope: 'col', className: 'dtt-th-num' }, t('tooltipCacheHitRate')),
                   h('th', { scope: 'col', className: 'dtt-th-num' }, t('colCalls')),
                   h('th', { scope: 'col', className: 'dtt-th-num' }, t('colSuccess')),
                   h('th', { scope: 'col', className: 'dtt-th-num' }, t('colFailure')),
@@ -1528,6 +1623,12 @@ window.__ModuleLoader__.load({
                   const isToday = day.date === todayKey
                   const hasFailure = dayAmount(day, 'failure') > 0
                   const dayRate = percentText(dayAmount(day, 'success'), dayAmount(day, 'failure'))
+                  const breakdownKnown = dayBreakdownKnown(day)
+                  const inputMiss = dayAmount(day, 'inputTokens')
+                  const inputHit = dayAmount(day, 'cacheReadTokens')
+                  const cacheWrite = dayAmount(day, 'cacheWriteTokens')
+                  const output = dayAmount(day, 'outputTokens')
+                  const cacheRateText = breakdownKnown ? formatRatePercent(cacheHitRateOf(day)) : '—'
                   return h('tr', {
                     key: day.date,
                     ...(isToday ? { className: 'dtt-tr-today' } : {}),
@@ -1537,6 +1638,11 @@ window.__ModuleLoader__.load({
                     ...(isToday ? [h('span', { className: 'dtt-today-chip' }, t('todayMark'))] : []),
                   ),
                   h('td', { className: 'dtt-td-num dtt-td-tokens' }, format.formatExact(day.tokens)),
+                  h('td', { className: 'dtt-td-num' }, breakdownKnown ? format.formatExact(inputMiss) : '—'),
+                  h('td', { className: 'dtt-td-num' }, breakdownKnown ? format.formatExact(inputHit) : '—'),
+                  h('td', { className: 'dtt-td-num' }, breakdownKnown ? format.formatExact(cacheWrite) : '—'),
+                  h('td', { className: 'dtt-td-num' }, breakdownKnown ? format.formatExact(output) : '—'),
+                  h('td', { className: 'dtt-td-num dtt-td-rate' }, cacheRateText),
                   h('td', { className: 'dtt-td-num' }, format.formatExact(day.calls)),
                   h('td', { className: 'dtt-td-num' }, format.formatExact(day.success)),
                   h('td', { className: 'dtt-td-num ' + (hasFailure ? 'dtt-td-failure' : 'dtt-td-zero') }, format.formatExact(day.failure)),
@@ -1546,6 +1652,13 @@ window.__ModuleLoader__.load({
                 h('tfoot', null, h('tr', null,
                   h('th', { scope: 'row' }, t('tableTotal')),
                   h('td', { className: 'dtt-td-num dtt-td-tokens' }, format.formatExact(totalTokens)),
+                  h('td', { className: 'dtt-td-num' }, totalBreakdownKnown ? format.formatExact(totalInputMiss) : '—'),
+                  h('td', { className: 'dtt-td-num' }, totalBreakdownKnown ? format.formatExact(totalInputHit) : '—'),
+                  h('td', { className: 'dtt-td-num' }, totalBreakdownKnown ? format.formatExact(totalCacheWrite) : '—'),
+                  h('td', { className: 'dtt-td-num' }, totalBreakdownKnown ? format.formatExact(totalOutput) : '—'),
+                  h('td', { className: 'dtt-td-num dtt-td-rate' }, totalBreakdownKnown
+                    ? formatRatePercent(cacheHitRate(totalInputMiss, totalInputHit, totalCacheWrite))
+                    : '—'),
                   h('td', { className: 'dtt-td-num' }, format.formatExact(totalCalls)),
                   h('td', { className: 'dtt-td-num' }, format.formatExact(totalSuccess)),
                   h('td', { className: 'dtt-td-num ' + (totalFailure > 0 ? 'dtt-td-failure' : 'dtt-td-zero') }, format.formatExact(totalFailure)),
@@ -1608,6 +1721,9 @@ window.__ModuleLoader__.load({
       chartXLabels,
       tooltipPlacement,
       tooltipMinTop,
+      cacheHitRate,
+      cacheHitRateOf,
+      dayBreakdownKnown,
       bandNext,
       TOOLTIP_GAP,
       CHART_HEIGHT,

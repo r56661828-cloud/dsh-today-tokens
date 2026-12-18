@@ -2,17 +2,17 @@
  * Pure ledger state for the today-tokens bundle: no IO, no timers, no host
  * services. The durable document is a per-session materialized view:
  *
- *   { version: 4, sessions: { [id]: { updatedAt, maxSeq, days } }, legacyDays? }
+ *   { version: 5, sessions: { [id]: { updatedAt, maxSeq, days } }, legacyDays? }
  *
  * `days` is never persisted; it is always derived as the sum of every session
- * partition (plus `legacyDays` while a pre-v4 ledger is waiting for its one
+ * partition (plus `legacyDays` while a pre-v5 ledger is waiting for its one
  * full rebuild). Everything here is a plain function over plain values so the
  * store, the reconciler and the tests can drive them directly.
  * @module dsh-today-tokens/host/ledger
  */
 
 /** Current ledger document version. */
-export const LEDGER_VERSION = 4
+export const LEDGER_VERSION = 5
 
 /** Number of local calendar days shown and retained (today-6 .. today). */
 export const RECENT_DAYS = 7
@@ -124,21 +124,63 @@ export function isInWindow(dateKey, todayKey = localDateKey()) {
 }
 
 /**
- * The token count of one assistant message usage block:
- * input + output + cacheRead + cacheWrite. `reasoningTokens` is already
- * inside output, so it is never added again; every field must be a finite
+ * The mutually exclusive token breakdown of one usage block: uncached input,
+ * cache-hit input, cache-write input and output. `reasoningTokens` is already
+ * inside output, so it is never included again; every field must be a finite
  * non-negative number or it counts as zero.
+ * @param usage - the `event.data.usage` object, or anything.
+ * @returns `{ inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens }`.
+ */
+export function usageBreakdown(usage) {
+  const breakdown = { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 }
+  if (usage === null || typeof usage !== 'object') return breakdown
+  for (const field of ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens']) {
+    const value = usage[field]
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) breakdown[field] = value
+  }
+  return breakdown
+}
+
+/**
+ * The token count of one assistant message usage block: the sum of the four
+ * mutually exclusive fields (input + cacheRead + cacheWrite + output).
+ * `reasoningTokens` is already inside output, so it is never added again;
+ * every field must be a finite non-negative number or it counts as zero.
  * @param usage - the `event.data.usage` object, or anything.
  * @returns the non-negative token count for that message.
  */
 export function usageTokens(usage) {
-  if (usage === null || typeof usage !== 'object') return 0
-  let total = 0
-  for (const field of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']) {
-    const value = usage[field]
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0) total += value
+  const breakdown = usageBreakdown(usage)
+  return breakdown.inputTokens + breakdown.cacheReadTokens + breakdown.cacheWriteTokens + breakdown.outputTokens
+}
+
+/** Sum the four mutually exclusive breakdown fields. */
+function breakdownTotal(breakdown) {
+  return breakdown.inputTokens + breakdown.cacheReadTokens + breakdown.cacheWriteTokens + breakdown.outputTokens
+}
+
+/** The event totals for an event that carries no token usage. */
+function zeroEventTotals(success, failure) {
+  return {
+    tokens: 0,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
+    success,
+    failure,
   }
-  return total
+}
+
+/** The event totals for a successful event that may carry a usage block. */
+function usageEventTotals(usage) {
+  const breakdown = usageBreakdown(usage)
+  return {
+    tokens: breakdownTotal(breakdown),
+    ...breakdown,
+    success: 1,
+    failure: 0,
+  }
 }
 
 /**
@@ -154,7 +196,8 @@ export function usageTokens(usage) {
  * failures — a known limit of the day's accuracy).
  * @param type - the `SessionEvent.type`.
  * @param data - the `SessionEvent.data`, or anything.
- * @returns `{ tokens, success, failure }`, or `null` for ignored events.
+ * @returns `{ tokens, inputTokens, cacheReadTokens, cacheWriteTokens,
+ *   outputTokens, success, failure }`, or `null` for ignored events.
  */
 export function eventTotals(type, data) {
   const usage = data !== null && typeof data === 'object'
@@ -163,20 +206,20 @@ export function eventTotals(type, data) {
     : undefined
   switch (type) {
     case 'assistant/message':
-      return { tokens: usageTokens(usage), success: 1, failure: 0 }
+      return usageEventTotals(usage)
     case 'assistant/attempt':
-      return { tokens: 0, success: 0, failure: 1 }
+      return zeroEventTotals(0, 1)
     case 'compaction/summary':
       if (data !== null && typeof data === 'object' && (data.llmStreamCall === true || usage !== undefined)) {
-        return { tokens: usageTokens(usage), success: 1, failure: 0 }
+        return usageEventTotals(usage)
       }
       return null
     case 'compaction/end':
       return data !== null && typeof data === 'object' && typeof data.error === 'string' && data.error !== ''
-        ? { tokens: 0, success: 0, failure: 1 }
+        ? zeroEventTotals(0, 1)
         : null
     case 'session/title-llm-request':
-      return { tokens: 0, success: 1, failure: 0 }
+      return zeroEventTotals(1, 0)
     default:
       return null
   }
@@ -189,7 +232,15 @@ export function emptyLedger() {
 
 /** A fresh, empty calendar-day total. */
 export function emptyDay() {
-  return { tokens: 0, success: 0, failure: 0 }
+  return {
+    tokens: 0,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
+    success: 0,
+    failure: 0,
+  }
 }
 
 /** Whether a value is a finite non-negative counter/token amount. */
@@ -218,20 +269,35 @@ function isUnsafeKey(key) {
  * is a v2 day (its calls were successful assistant messages), anything
  * else — including numbers that were never valid amounts — is dropped.
  * @param value - stored day value, anything.
- * @returns `{ tokens, success, failure }`, or `null` when the day must be dropped.
+ * The four breakdown fields are sanitized independently; a positive `tokens`
+ * amount is preserved (legacy rows may carry only `tokens` with zero
+ * breakdown), while a missing or zero `tokens` falls back to the breakdown
+ * sum.
+ * @returns `{ tokens, inputTokens, cacheReadTokens, cacheWriteTokens,
+ *   outputTokens, success, failure }`, or `null` when the day must be dropped.
  */
 function sanitizeDay(value) {
-  if (typeof value === 'number') return isAmount(value) ? { tokens: value, success: 0, failure: 0 } : null
+  if (typeof value === 'number') {
+    return isAmount(value) ? { ...emptyDay(), tokens: value } : null
+  }
   if (!isPlainObject(value)) return null
-  const tokens = isAmount(value.tokens) ? value.tokens : 0
+  const breakdown = {
+    inputTokens: isAmount(value.inputTokens) ? value.inputTokens : 0,
+    cacheReadTokens: isAmount(value.cacheReadTokens) ? value.cacheReadTokens : 0,
+    cacheWriteTokens: isAmount(value.cacheWriteTokens) ? value.cacheWriteTokens : 0,
+    outputTokens: isAmount(value.outputTokens) ? value.outputTokens : 0,
+  }
+  const detailSum = breakdownTotal(breakdown)
+  const tokens = isAmount(value.tokens) && value.tokens > 0 ? value.tokens : detailSum
   if (isAmount(value.success) || isAmount(value.failure)) {
     return {
       tokens,
+      ...breakdown,
       success: isAmount(value.success) ? value.success : 0,
       failure: isAmount(value.failure) ? value.failure : 0,
     }
   }
-  return { tokens, success: isAmount(value.calls) ? value.calls : 0, failure: 0 }
+  return { tokens, ...breakdown, success: isAmount(value.calls) ? value.calls : 0, failure: 0 }
 }
 
 /**
@@ -252,7 +318,7 @@ function sanitizeDayMap(days, todayKey) {
 }
 
 /**
- * Normalize one v4 session partition and drop entries with neither window
+ * Normalize one v5 session partition and drop entries with neither window
  * days nor an updatedAt inside the window.
  * @param value - raw session entry.
  * @param todayKey - local today.
@@ -277,7 +343,7 @@ function normalizeSessionEntry(value, todayKey) {
 }
 
 /**
- * Sanitize a v4 sessions map.
+ * Sanitize a v5 sessions map.
  * @param sessions - raw sessions object.
  * @param todayKey - local today.
  */
@@ -303,10 +369,11 @@ function sortedDays(days) {
  * Derive the aggregate day totals from every session partition and the
  * optional legacy day map. This is the one place the `days` invariant is
  * defined: `days = legacyDays + Σ sessions[*].days` (window dates only).
- * @param sessions - v4 session map.
- * @param legacyDays - optional pre-v4 aggregate day map.
+ * @param sessions - v5 session map.
+ * @param legacyDays - optional pre-v5 aggregate day map.
  * @param todayKey - local today.
- * @returns aggregate `{ 'YYYY-MM-DD': { tokens, success, failure } }`.
+ * @returns aggregate `{ 'YYYY-MM-DD': { tokens, inputTokens, cacheReadTokens,
+ *   cacheWriteTokens, outputTokens, success, failure } }`.
  */
 export function aggregateDays(sessions, legacyDays, todayKey = localDateKey()) {
   const days = {}
@@ -319,6 +386,10 @@ export function aggregateDays(sessions, legacyDays, todayKey = localDateKey()) {
       const bucket = days[key] || emptyDay()
       days[key] = {
         tokens: bucket.tokens + day.tokens,
+        inputTokens: bucket.inputTokens + day.inputTokens,
+        cacheReadTokens: bucket.cacheReadTokens + day.cacheReadTokens,
+        cacheWriteTokens: bucket.cacheWriteTokens + day.cacheWriteTokens,
+        outputTokens: bucket.outputTokens + day.outputTokens,
         success: bucket.success + day.success,
         failure: bucket.failure + day.failure,
       }
@@ -357,7 +428,7 @@ function buildLedger(sessions, legacyDays, todayKey) {
  * should reconcile it.
  * @param value - parsed JSON value, anything.
  * @param todayKey - local today.
- * @returns `{ mode: 'v4'|'legacy'|'corrupt', ledger }`.
+ * @returns `{ mode: 'v5'|'legacy'|'corrupt', ledger }`.
  */
 export function parseLedgerValue(value, todayKey = localDateKey()) {
   const today = isDayKey(todayKey) ? todayKey : localDateKey()
@@ -373,7 +444,35 @@ export function parseLedgerValue(value, todayKey = localDateKey()) {
     const legacyDays = value.legacyDays !== undefined ? sanitizeDayMap(value.legacyDays, today) : {}
     const hasLegacy = Object.keys(legacyDays).length > 0
     const ledger = buildLedger(sessions, hasLegacy ? legacyDays : undefined, today)
-    return { mode: hasLegacy ? 'legacy' : 'v4', ledger }
+    return { mode: hasLegacy ? 'legacy' : 'v5', ledger }
+  }
+
+  if (value.version === 4) {
+    if (!isPlainObject(value.sessions)) return { mode: 'corrupt', ledger: empty }
+    if (value.legacyDays !== undefined && !isPlainObject(value.legacyDays)) {
+      return { mode: 'corrupt', ledger: empty }
+    }
+    // A v4 ledger has no token breakdown. Fold its partition totals and
+    // legacyDays into one zero-breakdown legacy day map so the old totals
+    // stay servable immediately while the background full rebuild recovers
+    // the per-day breakdown from session logs.
+    const sessions = sanitizeSessionsMap(value.sessions, today)
+    const legacyDays = value.legacyDays !== undefined ? sanitizeDayMap(value.legacyDays, today) : {}
+    const aggregate = aggregateDays(sessions, legacyDays, today)
+    // v4 never carried a breakdown: strip any stray detail fields so the
+    // migrated legacy totals stay explicitly zero-breakdown.
+    for (const key of Object.keys(aggregate)) {
+      const day = aggregate[key]
+      aggregate[key] = {
+        ...emptyDay(),
+        tokens: day.tokens,
+        success: day.success,
+        failure: day.failure,
+      }
+    }
+    const hasLegacy = Object.keys(aggregate).length > 0
+    const ledger = buildLedger({}, hasLegacy ? aggregate : undefined, today)
+    return { mode: 'legacy', ledger }
   }
 
   const legacyVersion = value.version === 1 || value.version === 2 || value.version === 3
@@ -389,12 +488,12 @@ export function parseLedgerValue(value, todayKey = localDateKey()) {
 }
 
 /**
- * Repair an arbitrary value into a canonical v4 ledger: unknown shapes fall
+ * Repair an arbitrary value into a canonical v5 ledger: unknown shapes fall
  * back to empty, malformed keys/amounts are dropped, and only the recent
  * window ending today survives.
  * @param value - anything (typically a parsed ledger file).
  * @param todayKey - local today.
- * @returns a valid v4 ledger document.
+ * @returns a valid v5 ledger document.
  */
 export function sanitizeLedger(value, todayKey = localDateKey()) {
   return parseLedgerValue(value, todayKey).ledger
@@ -403,7 +502,7 @@ export function sanitizeLedger(value, todayKey = localDateKey()) {
 /**
  * Replace one session's partition atomically and keep the aggregate days in
  * sync by subtracting the old partition's days and adding the new ones.
- * @param ledger - current v4 ledger.
+ * @param ledger - current v5 ledger.
  * @param sessionId - session partition key (empty falls back to synthetic).
  * @param entry - new `{ updatedAt, maxSeq, days }` entry, or `null` to remove.
  * @param todayKey - local today.
@@ -428,8 +527,12 @@ export function replaceSessionPartition(ledger, sessionId, entry, todayKey = loc
       if (!isInWindow(key, today)) continue
       const day = sanitizeDay(dayMap[key])
       if (day === null) continue
-      const bucket = isPlainObject(days[key]) ? { ...days[key] } : emptyDay()
+      const bucket = isPlainObject(days[key]) ? (sanitizeDay(days[key]) || emptyDay()) : emptyDay()
       bucket.tokens += sign * day.tokens
+      bucket.inputTokens = Math.max(0, bucket.inputTokens + sign * day.inputTokens)
+      bucket.cacheReadTokens = Math.max(0, bucket.cacheReadTokens + sign * day.cacheReadTokens)
+      bucket.cacheWriteTokens = Math.max(0, bucket.cacheWriteTokens + sign * day.cacheWriteTokens)
+      bucket.outputTokens = Math.max(0, bucket.outputTokens + sign * day.outputTokens)
       bucket.success += sign * day.success
       bucket.failure += sign * day.failure
       days[key] = bucket
@@ -462,7 +565,7 @@ export function replaceSessionPartition(ledger, sessionId, entry, todayKey = loc
 
 /**
  * Update a session's trusted metadata without touching its day totals.
- * @param ledger - current v4 ledger.
+ * @param ledger - current v5 ledger.
  * @param sessionId - session partition key.
  * @param patch - `{ updatedAt?, maxSeq? }`.
  * @returns a new ledger (the input when nothing changed).
@@ -489,8 +592,9 @@ export function updateSessionMeta(ledger, sessionId, patch = {}) {
  * Apply one live usage contribution to a session partition (or to the
  * synthetic partition when the session id is unusable), advancing maxSeq when
  * a usable sequence number is supplied.
- * @param ledger - current v4 ledger.
- * @param event - `{ sessionId, seq, tokens, success, failure, at }`.
+ * @param ledger - current v5 ledger.
+ * @param event - `{ sessionId, seq, tokens, inputTokens?, cacheReadTokens?,
+ *   cacheWriteTokens?, outputTokens?, success, failure, at }`.
  * @param todayKey - local today.
  * @param options - `dedupeSeq` skips a direct live event whose finite seq is
  *   already at or below the session's stored maxSeq (pending-merge callers
@@ -500,7 +604,15 @@ export function updateSessionMeta(ledger, sessionId, patch = {}) {
  */
 export function applyLiveUsage(ledger, event, todayKey = localDateKey(), { dedupeSeq = false } = {}) {
   if (!isPlainObject(event)) return ledger
-  const tokens = isAmount(event.tokens) ? event.tokens : 0
+  const breakdown = {
+    inputTokens: isAmount(event.inputTokens) ? event.inputTokens : 0,
+    cacheReadTokens: isAmount(event.cacheReadTokens) ? event.cacheReadTokens : 0,
+    cacheWriteTokens: isAmount(event.cacheWriteTokens) ? event.cacheWriteTokens : 0,
+    outputTokens: isAmount(event.outputTokens) ? event.outputTokens : 0,
+  }
+  const detailSum = breakdownTotal(breakdown)
+  const suppliedTokens = isAmount(event.tokens) ? event.tokens : 0
+  const tokens = detailSum > 0 ? detailSum : suppliedTokens
   const success = isAmount(event.success) ? event.success : 0
   const failure = isAmount(event.failure) ? event.failure : 0
   if (tokens === 0 && success === 0 && failure === 0) return ledger
@@ -518,6 +630,10 @@ export function applyLiveUsage(ledger, event, todayKey = localDateKey(), { dedup
     ...oldDays,
     [dayKey]: {
       tokens: bucket.tokens + tokens,
+      inputTokens: bucket.inputTokens + breakdown.inputTokens,
+      cacheReadTokens: bucket.cacheReadTokens + breakdown.cacheReadTokens,
+      cacheWriteTokens: bucket.cacheWriteTokens + breakdown.cacheWriteTokens,
+      outputTokens: bucket.outputTokens + breakdown.outputTokens,
       success: bucket.success + success,
       failure: bucket.failure + failure,
     },
@@ -544,7 +660,7 @@ export function applyLiveUsage(ledger, event, todayKey = localDateKey(), { dedup
  * days outside that window were never folded into the snapshot's days — for
  * example an event arriving after a pass crosses midnight — so their seq
  * being covered by maxSeq must not dedupe them.
- * @param ledger - current v4 ledger.
+ * @param ledger - current v5 ledger.
  * @param pending - queued live event records.
  * @param adopted - `{ [sessionId]: maxSeq }` for sessions adopted this pass.
  * @param todayKey - local today.
@@ -585,6 +701,10 @@ export function applyPendingEvents(
       sessionId: id,
       seq: item.seq,
       tokens: item.tokens,
+      inputTokens: item.inputTokens,
+      cacheReadTokens: item.cacheReadTokens,
+      cacheWriteTokens: item.cacheWriteTokens,
+      outputTokens: item.outputTokens,
       success: item.success,
       failure: item.failure,
       at: item.at,
@@ -598,11 +718,11 @@ export function applyPendingEvents(
  * Adopt a freshly rebuilt session map, preserving the synthetic partition
  * (it cannot be reconstructed from session logs), optionally keeping
  * `legacyDays` and deriving the aggregate.
- * @param ledger - current v4 ledger.
+ * @param ledger - current v5 ledger.
  * @param nextSessions - session map built by a full rebuild.
  * @param legacyDays - legacy day map to keep, or `undefined` to clear it.
  * @param todayKey - local today.
- * @returns a canonical v4 ledger.
+ * @returns a canonical v5 ledger.
  */
 export function adoptSessionMap(ledger, nextSessions, legacyDays, todayKey = localDateKey()) {
   const today = isDayKey(todayKey) ? todayKey : localDateKey()
@@ -643,7 +763,8 @@ export function pruneLedger(ledger, todayKey = localDateKey()) {
  * The accumulated totals of one calendar day.
  * @param ledger - ledger document.
  * @param dateKey - `YYYY-MM-DD` bucket.
- * @returns `{ tokens, success, failure }`; a day without records counts as zeros.
+ * @returns `{ tokens, inputTokens, cacheReadTokens, cacheWriteTokens,
+ *   outputTokens, success, failure }`; a day without records counts as zeros.
  */
 export function todayTotals(ledger, dateKey) {
   const value = ledger && ledger.days ? ledger.days[dateKey] : undefined
@@ -670,7 +791,8 @@ export function todayTokens(ledger, dateKey) {
  * @param ledger - ledger document.
  * @param endKey - `YYYY-MM-DD` the window ends on (inclusive, usually today).
  * @param count - how many days the window spans (default `RECENT_DAYS`).
- * @returns `[{ date, tokens, calls, success, failure }, ...]`, oldest first;
+ * @returns `[{ date, tokens, inputTokens, cacheReadTokens, cacheWriteTokens,
+ *   outputTokens, calls, success, failure }, ...]`, oldest first;
  *   an unusable `endKey` yields rows with `date: null` and zero totals.
  */
 export function recentDays(ledger, endKey, count = RECENT_DAYS) {
@@ -685,6 +807,10 @@ export function recentDays(ledger, endKey, count = RECENT_DAYS) {
     rows.push({
       date,
       tokens: day.tokens,
+      inputTokens: day.inputTokens,
+      cacheReadTokens: day.cacheReadTokens,
+      cacheWriteTokens: day.cacheWriteTokens,
+      outputTokens: day.outputTokens,
       success: day.success,
       failure: day.failure,
       calls: day.success + day.failure,
@@ -694,7 +820,7 @@ export function recentDays(ledger, endKey, count = RECENT_DAYS) {
 }
 
 /**
- * Render a ledger to its on-disk v4 JSON document. The derived `days` map is
+ * Render a ledger to its on-disk v5 JSON document. The derived `days` map is
  * never written; `legacyDays` is written only while it exists.
  * @param ledger - ledger document.
  * @returns the serialized text.
@@ -720,7 +846,7 @@ export function deserializeLedger(text, todayKey = localDateKey()) {
 
 /**
  * Parse an on-disk JSON document and report which reconciliation mode it
- * requires (`v4` incremental, `legacy` migration/rebuild, `corrupt` fresh).
+ * requires (`v5` incremental, `legacy` migration/rebuild, `corrupt` fresh).
  * @param text - file contents, anything.
  * @param todayKey - local today.
  * @returns `{ mode, ledger }`.

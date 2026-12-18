@@ -57,6 +57,13 @@ window.__ModuleLoader__.load({
       'tableTotal': '7 日合计',
       'todayDate': '今天 {d}',
       'todayMark': '今天',
+      // hover tooltip token breakdown
+      'tooltipInputMiss': '输入·缓存未命中',
+      'tooltipInputHit': '输入·缓存命中',
+      'tooltipCacheWrite': '缓存写入',
+      'tooltipOutput': '输出',
+      'tooltipCacheHitRate': '缓存命中率',
+      'tooltipBackfilling': '细分数据回填中',
     })
 
     const EN = Object.freeze({
@@ -105,6 +112,13 @@ window.__ModuleLoader__.load({
       'tableTotal': '7-day total',
       'todayDate': 'Today {d}',
       'todayMark': 'Today',
+      // hover tooltip token breakdown
+      'tooltipInputMiss': 'Input · cache miss',
+      'tooltipInputHit': 'Input · cache hit',
+      'tooltipCacheWrite': 'Cache write',
+      'tooltipOutput': 'Output',
+      'tooltipCacheHitRate': 'Cache hit rate',
+      'tooltipBackfilling': 'Backfilling breakdown',
     })
 
     return { ZH, EN }

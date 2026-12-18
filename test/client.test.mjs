@@ -168,6 +168,12 @@ function fakeCtx() {
             colRate: { zh: '成功率', en: 'Success rate' },
             tableTotal: { zh: '7 日合计', en: '7-day total' },
             todayDate: { zh: '今天 {d}', en: 'Today {d}' },
+            tooltipInputMiss: { zh: '输入·缓存未命中', en: 'Input · cache miss' },
+            tooltipInputHit: { zh: '输入·缓存命中', en: 'Input · cache hit' },
+            tooltipCacheWrite: { zh: '缓存写入', en: 'Cache write' },
+            tooltipOutput: { zh: '输出', en: 'Output' },
+            tooltipCacheHitRate: { zh: '缓存命中率', en: 'Cache hit rate' },
+            tooltipBackfilling: { zh: '细分数据回填中', en: 'Backfilling breakdown' },
             todayMark: { zh: '今天', en: 'Today' },
           }
           const tpl = templates[key]
@@ -450,13 +456,13 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-table th\{[^}]*box-sizing:border-box/)
   assert.match(CSS, /\.dtt-table td\{[^}]*box-sizing:border-box/)
   assert.match(CSS, /\.dtt-table th\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
-  assert.match(CSS, /\.dtt-table th\{[^}]*padding:0 calc\(12px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-table th\{[^}]*padding:0 calc\(10px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-table th\{[^}]*font-size:calc\(11px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-table th\{[^}]*color:color-mix\(in srgb,var\(--dsw-alias-label-tertiary\) 78%,transparent\)/)
   assert.match(CSS, /\.dtt-table th\{[^}]*background:color-mix\(in srgb,var\(--dsw-alias-label-primary,#fff\) 2%,transparent\)/)
   assert.match(CSS, /\.dtt-table th\{[^}]*border-bottom:1px solid var\(--dsw-alias-border-l2,/)
   assert.match(CSS, /\.dtt-table td\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
-  assert.match(CSS, /\.dtt-table td\{[^}]*padding:0 calc\(12px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-table td\{[^}]*padding:0 calc\(10px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-table td\{[^}]*border-bottom-color:color-mix\(in srgb,var\(--dsw-alias-border-l2,rgba\(128,128,128,0\.25\)\) 55%,transparent\)/)
   assert.match(CSS, /\.dtt-table td\{[^}]*transition:background-color 130ms ease,box-shadow 130ms ease/)
   assert.match(CSS, /\.dtt-table th\.dtt-th-num\{text-align:end;\}/)
@@ -491,6 +497,11 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   // way out (visibility clears after the delay finishes)
   assert.match(CSS, /\.dtt-tooltip\{[^}]*transition:opacity 200ms cubic-bezier\(0\.23,1,0\.32,1\) 100ms,visibility 0s linear 300ms;/)
   assert.match(CSS, /\.dtt-tooltip-visible\{opacity:1;visibility:visible;transition:opacity 200ms cubic-bezier\(0\.23,1,0\.32,1\) 0s,visibility 0s linear 0s;\}/)
+  // tooltip divider: a 1px hairline between the token block and the
+  // request block, with scaled vertical margins and the theme border color
+  assert.match(CSS, /\.dtt-tooltip-divider\{[^}]*height:1px;/)
+  assert.match(CSS, /\.dtt-tooltip-divider\{[^}]*margin:calc\(4px \* var\(--dtt-fit, 1\)\) 0;/)
+  assert.match(CSS, /\.dtt-tooltip-divider\{[^}]*background:var\(--dsw-alias-border-l2,/)
   // reduced motion switches the fade off: the card shows/hides instantly
   assert.match(CSS, /@media \(prefers-reduced-motion:reduce\)\{[^@]*\.dtt-tooltip\{transition:none;\}/)
   // the card is placed by the inline left/top style that follows the
@@ -498,7 +509,7 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   // behind that inline style
   assert.doesNotMatch(CSS, /\.dtt-tooltip\{[^}]*top:/)
   assert.doesNotMatch(CSS, /\.dtt-tooltip\{[^}]*transform:/)
-  assert.match(CSS, /\.dtt-table\{[^}]*min-width:calc\(620px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-table\{[^}]*min-width:calc\(900px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-chart-canvas\{[^}]*width:100%;height:var\(--dtt-view-height\)/)
   assert.match(CSS, /\.dtt-legend-swatch\{[^}]*background:var\(--dsw-alias-state-business-primary/)
   assert.match(CSS, /\.dtt-legend-line\{[^}]*border-top:2px solid var\(--dsw-alias-state-done-primary,#7c3aed\)/)
@@ -592,7 +603,7 @@ test('css: --dtt-fit scales the dialog chrome and keeps equal-height views align
   assert.match(CSS, /\.dtt-empty-week\{[^}]*min-height:var\(--dtt-view-height\)/)
   assert.match(CSS, /\.dtt-empty-week\{[^}]*font-size:calc\(13px \* var\(--dtt-fit, 1\)\);line-height:calc\(20px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-details-card\{box-sizing:border-box;height:var\(--dtt-view-height\);overflow:hidden;/)
-  assert.match(CSS, /\.dtt-table\{width:100%;min-width:calc\(620px \* var\(--dtt-fit, 1\)\);border-collapse:collapse;font-size:calc\(12px \* var\(--dtt-fit, 1\)\);line-height:calc\(18px \* var\(--dtt-fit, 1\)\);\}/)
+  assert.match(CSS, /\.dtt-table\{width:100%;min-width:calc\(900px \* var\(--dtt-fit, 1\)\);border-collapse:collapse;font-size:calc\(12px \* var\(--dtt-fit, 1\)\);line-height:calc\(18px \* var\(--dtt-fit, 1\)\);\}/)
   assert.match(CSS, /\.dtt-table th\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
   assert.match(CSS, /\.dtt-table td\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
   assert.match(CSS, /\.dtt-table tfoot th,\.dtt-table tfoot td\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
@@ -732,6 +743,10 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
   assert.deepEqual(createTodayTokensStore({ fetchImpl: fakeFetch([{ body: { ok: true, tokens: 0 } }]) }).getSnapshot(), {
     status: 'loading',
     tokens: null,
+    inputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    outputTokens: null,
     calls: null,
     success: null,
     failure: null,
@@ -761,6 +776,10 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
   assert.deepEqual(first, {
     status: 'ready',
     tokens: 100,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
     calls: 3,
     success: 2,
     failure: 1,
@@ -777,6 +796,10 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
   assert.deepEqual(store.getSnapshot(), {
     status: 'ready',
     tokens: 160,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
     calls: 5,
     success: 4,
     failure: 1,
@@ -792,6 +815,10 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
   assert.deepEqual(store.getSnapshot(), {
     status: 'ready',
     tokens: 160,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
     calls: 5,
     success: 4,
     failure: 1,
@@ -811,6 +838,10 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
   assert.deepEqual(recovered, {
     status: 'ready',
     tokens: 200,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
     calls: 6,
     success: 6,
     failure: 0,
@@ -824,6 +855,10 @@ test('store: first round, 15s polling, failure marks stale and keeps the old val
   assert.deepEqual(store.getSnapshot(), {
     status: 'ready',
     tokens: 210,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
     calls: 0,
     success: 0,
     failure: 0,
@@ -860,10 +895,10 @@ test('store: the days window is parsed oldest → newest and degrades on bad sha
   await store.refresh()
   const snapshot = store.getSnapshot()
   assert.deepEqual(snapshot.days, [
-    { date: '2026-12-09', tokens: 0, calls: 0, success: 0, failure: 0 },
-    { date: '2026-12-13', tokens: 0, calls: 0, success: 0, failure: 0 },
-    { date: '2026-12-14', tokens: 40, calls: 2, success: 2, failure: 0 },
-    { date: '2026-12-15', tokens: 100, calls: 3, success: 2, failure: 1 },
+    { date: '2026-12-09', tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-13', tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-14', tokens: 40, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 2, success: 2, failure: 0 },
+    { date: '2026-12-15', tokens: 100, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 3, success: 2, failure: 1 },
   ])
 
   // non-array shapes degrade to null; missing days stay null
@@ -875,8 +910,8 @@ test('store: the days window is parsed oldest → newest and degrades on bad sha
 test('store: unchanged days do not emit, changed days do; failures keep ready days stale', async (t) => {
   const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
   const days = [
-    { date: '2026-12-14', tokens: 10, calls: 1, success: 1, failure: 0 },
-    { date: '2026-12-15', tokens: 20, calls: 2, success: 2, failure: 0 },
+    { date: '2026-12-14', tokens: 10, inputTokens: 4, cacheReadTokens: 5, cacheWriteTokens: 0, outputTokens: 1, calls: 1, success: 1, failure: 0 },
+    { date: '2026-12-15', tokens: 20, inputTokens: 8, cacheReadTokens: 10, cacheWriteTokens: 0, outputTokens: 2, calls: 2, success: 2, failure: 0 },
   ]
   const sameTopLevel = { ok: true, date: '2026-12-15', tokens: 20, calls: 2, success: 2, failure: 0 }
   // pin Date.now: two identical bodies must then be snapshot-identical
@@ -983,6 +1018,12 @@ function modalT() {
       tableTotal: '7 日合计',
       todayDate: '今天 {d}',
       todayMark: '今天',
+      tooltipInputMiss: '输入·缓存未命中',
+      tooltipInputHit: '输入·缓存命中',
+      tooltipCacheWrite: '缓存写入',
+      tooltipOutput: '输出',
+      tooltipCacheHitRate: '缓存命中率',
+      tooltipBackfilling: '细分数据回填中',
     }
     return (templates[key] || key).replace(/\{(\w+)\}/g, (_, name) => String(vars ? vars[name] : ''))
   }
@@ -1287,6 +1328,17 @@ const WEEK_DAYS = [
 
 const WEEK_ZERO_DAYS = WEEK_DAYS.map((day) => ({ ...day, tokens: 0, calls: 0, success: 0, failure: 0 }))
 
+/** The same 7-day window with full token breakdowns on every day. */
+const WEEK_BREAKDOWN_DAYS = [
+  { date: '2026-12-09', tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 0, success: 0, failure: 0 },
+  { date: '2026-12-10', tokens: 12000, inputTokens: 4800, cacheReadTokens: 4800, cacheWriteTokens: 0, outputTokens: 2400, calls: 2, success: 2, failure: 0 },
+  { date: '2026-12-11', tokens: 30000, inputTokens: 5000, cacheReadTokens: 20000, cacheWriteTokens: 0, outputTokens: 5000, calls: 4, success: 3, failure: 1 },
+  { date: '2026-12-12', tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 0, success: 0, failure: 0 },
+  { date: '2026-12-13', tokens: 54000, inputTokens: 11000, cacheReadTokens: 27000, cacheWriteTokens: 10000, outputTokens: 6000, calls: 6, success: 6, failure: 0 },
+  { date: '2026-12-14', tokens: 45000, inputTokens: 5000, cacheReadTokens: 38000, cacheWriteTokens: 0, outputTokens: 2000, calls: 5, success: 4, failure: 1 },
+  { date: '2026-12-15', tokens: 96000, inputTokens: 800, cacheReadTokens: 95200, cacheWriteTokens: 0, outputTokens: 0, calls: 10, success: 9, failure: 1 },
+]
+
 test('view: the row is a real button toggling the modal, rail stays token-only', async () => {
   const format = harness.mods.get('client.format.js').exports
   const { createComponent } = harness.mods.get('client.view.js').exports
@@ -1553,7 +1605,7 @@ test('modal: closed renders nothing; open renders the dashboard cards, chart/det
   assert.equal(findTag(dialog, 'table').length, 0)
 
   // switching to details hides the chart view (canvas stays mounted), hides
-  // the legend, and renders the 6-column table with 7 days + tfoot total
+  // the legend, and renders the 11-column table with 7 days + tfoot total
   detailsBtn.props.onClick()
   const expandedTree = Modal()
   const expandedDialog = expandedTree.children[0]
@@ -1579,14 +1631,16 @@ test('modal: closed renders nothing; open renders the dashboard cards, chart/det
   const table = detailsScroll.children[0]
   assert.equal(table.props.className, 'dtt-table')
   const headerCells = findTag(table, 'thead')[0].children[0].children
-  assert.equal(headerCells.length, 6)
-  assert.deepEqual(headerCells.map((cell) => cell.children[0]), ['日期', 'Tokens', '请求', '成功', '失败', '成功率'])
+  assert.equal(headerCells.length, 11)
+  assert.deepEqual(headerCells.map((cell) => cell.children[0]), [
+    '日期', 'Tokens', '输入·缓存未命中', '输入·缓存命中', '缓存写入', '输出', '缓存命中率', '请求', '成功', '失败', '成功率',
+  ])
   const bodyRows = findTag(table, 'tbody')[0].children
   assert.equal(bodyRows.length, 7)
   assert.deepEqual(bodyRows.map((row) => row.props.key), WEEK_DAYS.map((day) => day.date).reverse())
   for (const row of bodyRows) {
     assert.equal(row.tag, 'tr')
-    assert.equal(row.children.length, 6)
+    assert.equal(row.children.length, 11)
     assert.equal(row.props.onPointerEnter, undefined)
     assert.equal(row.props.onPointerLeave, undefined)
     assert.equal(row.props.role, undefined)
@@ -1599,25 +1653,36 @@ test('modal: closed renders nothing; open renders the dashboard cards, chart/det
   assert.equal(bodyRows[0].children[0].children[0].children[0], '12-15')
   assert.equal(bodyRows[0].children[0].children[1].children[0], '今天')
   assert.equal(bodyRows[0].children[1].props.className, 'dtt-td-num dtt-td-tokens')
-  assert.deepEqual(bodyRows[0].children.slice(1).map((cell) => cell.children[0]), ['96,000', '10', '9', '1', '90%'])
-  assert.equal(bodyRows[0].children[5].props.className, 'dtt-td-num dtt-td-rate')
-  assert.match(bodyRows[0].children[4].props.className, /dtt-td-failure/)
-  assert.doesNotMatch(bodyRows[0].children[4].props.className, /dtt-td-zero/)
+  // WEEK_DAYS carries no breakdown: positive tokens with all-zero details is
+  // the legacy/backfill-unknown shape, so the four detail cells and hit rate
+  // show an em dash while the counters stay exact
+  assert.deepEqual(bodyRows[0].children.slice(1).map((cell) => cell.children[0]), [
+    '96,000', '—', '—', '—', '—', '—', '10', '9', '1', '90%',
+  ])
+  assert.equal(bodyRows[0].children[10].props.className, 'dtt-td-num dtt-td-rate')
+  assert.match(bodyRows[0].children[9].props.className, /dtt-td-failure/)
+  assert.doesNotMatch(bodyRows[0].children[9].props.className, /dtt-td-zero/)
   assert.equal(bodyRows[6].children[0].children.length, 1)
   assert.equal(bodyRows[6].children[0].children[0].props.className, 'dtt-td-date-text')
   assert.equal(bodyRows[6].children[0].children[0].children[0], '12-09')
-  assert.deepEqual(bodyRows[6].children.slice(1).map((cell) => cell.children[0]), ['0', '0', '0', '0', '—'])
-  assert.match(bodyRows[6].children[4].props.className, /dtt-td-zero/)
-  assert.doesNotMatch(bodyRows[6].children[4].props.className, /dtt-td-failure/)
+  // tokens === 0 is a real zero day: real zero details and an em-dash rate
+  assert.deepEqual(bodyRows[6].children.slice(1).map((cell) => cell.children[0]), [
+    '0', '0', '0', '0', '0', '—', '0', '0', '0', '—',
+  ])
+  assert.match(bodyRows[6].children[9].props.className, /dtt-td-zero/)
+  assert.doesNotMatch(bodyRows[6].children[9].props.className, /dtt-td-failure/)
   const tfoot = findTag(table, 'tfoot')
   assert.equal(tfoot.length, 1)
   const totalRow = tfoot[0].children[0]
-  assert.equal(totalRow.children.length, 6)
+  assert.equal(totalRow.children.length, 11)
   assert.equal(totalRow.children[0].tag, 'th')
   assert.equal(totalRow.children[0].props.scope, 'row')
   assert.equal(totalRow.children[0].children[0], '7 日合计')
-  assert.deepEqual(totalRow.children.slice(1).map((cell) => cell.children[0]), ['237,000', '27', '24', '3', '88.9%'])
-  assert.match(totalRow.children[4].props.className, /dtt-td-failure/)
+  // one legacy unknown day poisons the summed breakdown and its hit rate
+  assert.deepEqual(totalRow.children.slice(1).map((cell) => cell.children[0]), [
+    '237,000', '—', '—', '—', '—', '—', '27', '24', '3', '88.9%',
+  ])
+  assert.match(totalRow.children[9].props.className, /dtt-td-failure/)
   // the view switch button flips its label and state
   const expandedBtn = expandedActions.children[0]
   assert.equal(expandedBtn.props['aria-expanded'], true)
@@ -1807,10 +1872,16 @@ test('modal: a zero week shows the empty state and keeps the totals and details 
   assert.equal(findTag(detailsWeekBody, 'table').length, 1)
   const zeroRows = findTag(detailsWeekBody, 'tbody')[0].children
   assert.equal(zeroRows.length, 7)
-  assert.equal(zeroRows[0].children[5].children[0], '—')
+  assert.equal(zeroRows[0].children.length, 11)
+  assert.deepEqual(zeroRows[0].children.slice(1).map((cell) => cell.children[0]), [
+    '0', '0', '0', '0', '0', '—', '0', '0', '0', '—',
+  ])
   const zeroTotal = findTag(detailsWeekBody, 'tfoot')[0].children[0]
   assert.equal(zeroTotal.children[0].children[0], '7 日合计')
-  assert.deepEqual(zeroTotal.children.slice(1).map((cell) => cell.children[0]), ['0', '0', '0', '0', '—'])
+  assert.equal(zeroTotal.children.length, 11)
+  assert.deepEqual(zeroTotal.children.slice(1).map((cell) => cell.children[0]), [
+    '0', '0', '0', '0', '0', '—', '0', '0', '0', '—',
+  ])
 })
 
 test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps to the nearest day', async () => {
@@ -1835,11 +1906,11 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   assert.ok(tooltip, 'tooltip renders while hovering')
   assert.match(tooltip.props.className, /dtt-tooltip-visible/)
   // the card follows the pointer. The tooltip is not mounted yet (fake
-  // React), so the conservative fallback size (150×110) drives the
+  // React), so the conservative fallback size (150×120) drives the
   // placement: 252.57 + 12 + 150 overflows the 320px container → the
   // card flips to the pointer's left; this event has no pointer y, so
   // the card rides vertically centered
-  assert.deepEqual(tooltip.props.style, { left: '91px', top: '35px' })
+  assert.deepEqual(tooltip.props.style, { left: '91px', top: '30px' })
   const tooltipText = []
   const walkTooltip = (node) => {
     if (!node || typeof node !== 'object') return
@@ -1849,7 +1920,8 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   walkTooltip(tooltip)
   const joined = tooltipText.join('|')
   assert.match(joined, /今天 12-15/)
-  assert.match(joined, /96,000/) // exact tokens
+  assert.match(joined, /Tokens\|96k/) // compact tokens
+  assert.doesNotMatch(joined, /96,000/) // exact values live in the details table
   assert.match(joined, /10/) // requests
   assert.match(joined, /9/) // success
   assert.match(joined, /1/) // failure
@@ -1859,7 +1931,7 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   const day1 = Modal()
   const tooltip1 = findTag(day1, 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
   // 98.29 + 12 + 150 fits inside 320px: the card stays on the right
-  assert.deepEqual(tooltip1.props.style, { left: '110px', top: '35px' })
+  assert.deepEqual(tooltip1.props.style, { left: '110px', top: '30px' })
   const text1 = []
   walkTooltipNode(tooltip1)
   function walkTooltipNode(node) {
@@ -1887,18 +1959,18 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   chartBlock.props.onPointerMove({ offsetX: 150, currentTarget: target })
   const same1 = tooltipTextOf(Modal())
   assert.match(same1.text, /12-12/)
-  assert.deepEqual(same1.node.props.style, { left: '162px', top: '35px' })
+  assert.deepEqual(same1.node.props.style, { left: '162px', top: '30px' })
   chartBlock.props.onPointerMove({ offsetX: 155, offsetY: 120, currentTarget: target })
   const same2 = tooltipTextOf(Modal())
   assert.equal(same2.text, same1.text) // content untouched within the slot
-  // y=120 is too high in the container: 120 - 110 - 12 < 0 → pinned to 0
+  // y=120 is too high in the container: 120 - 120 - 12 < 0 → pinned to 0
   assert.deepEqual(same2.node.props.style, { left: '167px', top: '0px' })
   // the pointer y drives the top edge: the card's bottom edge rides
-  // exactly gap px above the pointer (175 - 110 - 12 = 53)
+  // exactly gap px above the pointer (175 - 120 - 12 = 43)
   chartBlock.props.onPointerMove({ offsetX: 150, offsetY: 175, currentTarget: target })
   const above = tooltipTextOf(Modal())
   assert.equal(above.text, same1.text)
-  assert.deepEqual(above.node.props.style, { left: '162px', top: '53px' })
+  assert.deepEqual(above.node.props.style, { left: '162px', top: '43px' })
 
   // leaving the chart starts the fade-out: the tooltip stays mounted at
   // the last position with the last hovered day's content, only the
@@ -1910,7 +1982,7 @@ test('modal: hovering the chart shows the tooltip, leaving hides it, hover maps 
   assert.ok(fading.node, 'the tooltip stays mounted while fading out')
   assert.equal(fading.node.props.className, 'dtt-tooltip')
   assert.match(fading.text, /12-12/) // the last hovered day's content lingers
-  assert.deepEqual(fading.node.props.style, { left: '162px', top: '53px' }) // position kept
+  assert.deepEqual(fading.node.props.style, { left: '162px', top: '43px' }) // position kept
 })
 
 test('modal: chart and details are mutually exclusive views; rows no longer drive chart emphasis', async () => {
@@ -3905,9 +3977,9 @@ test('modal: tooltipPlacement follows the pointer, flips sides and clamps inside
   // a container shorter than the card clamps the top to 0
   assert.deepEqual(tooltipPlacement(100, 30, 150, 110, 320, 60), { side: 'right', left: 112, top: 0 })
 
-  // an unmeasurable card rides the conservative fallback size (150×110)
-  assert.deepEqual(tooltipPlacement(100, 250, null, null, 320, 180), { side: 'right', left: 112, top: 70 })
-  assert.deepEqual(tooltipPlacement(100, 250, 150, NaN, 320, 180), { side: 'right', left: 112, top: 70 })
+  // an unmeasurable card rides the conservative fallback size (150×120)
+  assert.deepEqual(tooltipPlacement(100, 250, null, null, 320, 180), { side: 'right', left: 112, top: 60 })
+  assert.deepEqual(tooltipPlacement(100, 250, 150, NaN, 320, 180), { side: 'right', left: 112, top: 60 })
 
   // a pointer without a usable x gives nothing to anchor the card to
   for (const badX of [null, undefined, NaN, Infinity, -Infinity, '100']) {
@@ -3967,4 +4039,418 @@ test('modal: tooltipMinTop reads the visible dialog top above the chart, 0 witho
   // a rect that throws or lacks a usable top degrades to 0
   assert.equal(tooltipMinTop({ getBoundingClientRect: () => { throw new Error('boom') } }, rect(50)), 0)
   assert.equal(tooltipMinTop(rect(200), { getBoundingClientRect: () => ({}) }), 0)
+})
+
+test('store: days and snapshot expose token breakdown and compare it for emission', async (t) => {
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+  t.mock.timers.enable({ apis: ['Date'] })
+  const dayRow = {
+    date: '2026-12-15',
+    tokens: 100,
+    inputTokens: 40,
+    cacheReadTokens: 50,
+    cacheWriteTokens: 5,
+    outputTokens: 5,
+    calls: 1,
+    success: 1,
+    failure: 0,
+  }
+  const base = {
+    ok: true,
+    date: '2026-12-15',
+    tokens: 100,
+    inputTokens: 40,
+    cacheReadTokens: 50,
+    cacheWriteTokens: 5,
+    outputTokens: 5,
+    calls: 1,
+    success: 1,
+    failure: 0,
+    days: [dayRow],
+  }
+  const fetchImpl = fakeFetch([
+    { body: base },
+    { body: base }, // identical → no emit
+    { body: { ...base, inputTokens: 41, cacheReadTokens: 49 } }, // only top-level breakdown changed → emit
+    { body: { ...base, inputTokens: 41, cacheReadTokens: 49, days: [{ ...dayRow, cacheWriteTokens: 4, outputTokens: 6 }] } }, // only day breakdown changed → emit
+    { body: {
+      ...base,
+      days: [
+        { ...dayRow, cacheReadTokens: -1, inputTokens: NaN, cacheWriteTokens: '2', outputTokens: Infinity },
+        { date: '2026-12-14', tokens: 9, inputTokens: 4, cacheReadTokens: 3, cacheWriteTokens: 1, outputTokens: 1, calls: 1, success: 1, failure: 0 },
+      ],
+    } },
+  ])
+  const store = createTodayTokensStore({ fetchImpl })
+  const seen = []
+  store.subscribe(() => seen.push(store.getSnapshot()))
+  await store.refresh()
+  assert.equal(seen.length, 1)
+  assert.deepEqual(
+    {
+      inputTokens: seen[0].inputTokens,
+      cacheReadTokens: seen[0].cacheReadTokens,
+      cacheWriteTokens: seen[0].cacheWriteTokens,
+      outputTokens: seen[0].outputTokens,
+    },
+    { inputTokens: 40, cacheReadTokens: 50, cacheWriteTokens: 5, outputTokens: 5 },
+  )
+  assert.deepEqual(seen[0].days[0], dayRow)
+
+  await store.refresh()
+  assert.equal(seen.length, 1)
+  await store.refresh()
+  assert.equal(seen.length, 2)
+  assert.equal(seen[1].inputTokens, 41)
+  await store.refresh()
+  assert.equal(seen.length, 3)
+  assert.deepEqual(
+    {
+      cacheWriteTokens: seen[2].days[0].cacheWriteTokens,
+      outputTokens: seen[2].days[0].outputTokens,
+    },
+    { cacheWriteTokens: 4, outputTokens: 6 },
+  )
+  await store.refresh()
+  assert.deepEqual(seen[3].days[0], {
+    date: '2026-12-14', tokens: 9, inputTokens: 4, cacheReadTokens: 3, cacheWriteTokens: 1, outputTokens: 1, calls: 1, success: 1, failure: 0,
+  })
+  assert.deepEqual(seen[3].days[1], {
+    date: '2026-12-15', tokens: 100, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 1, success: 1, failure: 0,
+  })
+  t.mock.timers.reset()
+})
+
+test('modal: cacheHitRate and cacheHitRateOf compute the read share and reject empty/invalid input', async () => {
+  const { cacheHitRate, cacheHitRateOf } = harness.mods.get('client.modal.js').exports
+  assert.equal(cacheHitRate(20, 80, 0), 0.8)
+  assert.equal(cacheHitRate(10, 50, 40), 0.5)
+  assert.equal(cacheHitRate(5, 95, 0), 0.95)
+  assert.equal(cacheHitRate(0, 0, 0), null)
+  assert.equal(cacheHitRate(undefined, undefined, undefined), null)
+  assert.equal(cacheHitRate(NaN, Infinity, -5), null)
+  assert.equal(cacheHitRate('20', '80', 0), null)
+  assert.equal(cacheHitRate(0.1, 0.2, 0.3), 1 / 3)
+  assert.equal(cacheHitRateOf({ inputTokens: 20, cacheReadTokens: 80, cacheWriteTokens: 0 }), 0.8)
+  assert.equal(cacheHitRateOf({ inputTokens: -1, cacheReadTokens: NaN }), null)
+  assert.equal(cacheHitRateOf(null), null)
+})
+
+test('modal: tooltip shows input cache breakdown and hit rate, hides cache write unless positive', async () => {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  const breakdownDays = [
+    { date: '2026-12-09', tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-10', tokens: 12000, inputTokens: 4800, cacheReadTokens: 4800, cacheWriteTokens: 0, outputTokens: 2400, calls: 2, success: 2, failure: 0 },
+    { date: '2026-12-11', tokens: 30000, inputTokens: 5000, cacheReadTokens: 20000, cacheWriteTokens: 0, outputTokens: 5000, calls: 4, success: 3, failure: 1 },
+    { date: '2026-12-12', tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-13', tokens: 54000, inputTokens: 11000, cacheReadTokens: 27000, cacheWriteTokens: 10000, outputTokens: 6000, calls: 6, success: 6, failure: 0 },
+    { date: '2026-12-14', tokens: 45000, inputTokens: 5000, cacheReadTokens: 38000, cacheWriteTokens: 0, outputTokens: 2000, calls: 5, success: 4, failure: 1 },
+    { date: '2026-12-15', tokens: 96000, inputTokens: 800, cacheReadTokens: 95200, cacheWriteTokens: 0, outputTokens: 0, calls: 10, success: 9, failure: 1 },
+  ]
+  const store = readyStore({
+    body: {
+      ok: true, date: '2026-12-15', tokens: 96000, calls: 10, success: 9, failure: 1,
+      inputTokens: 800, cacheReadTokens: 95200, cacheWriteTokens: 0, outputTokens: 0,
+      days: breakdownDays,
+    },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const Modal = createModalComponent(modalDeps(store, openStore))
+  openStore.toggle()
+  const tree = Modal()
+  const chartBlock = findTag(tree, 'div').find((node) => node.props.className === 'dtt-chart')
+  const target = { clientWidth: 320, clientHeight: 180 }
+  const slotCenterOf = (index) => 52 + ((320 - 52 - 52) / 7) * (index + 0.5)
+  const tooltipTextAt = (index) => {
+    chartBlock.props.onPointerMove({ offsetX: slotCenterOf(index), currentTarget: target })
+    const tip = findTag(Modal(), 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
+    const parts = []
+    const walk = (node) => {
+      if (!node || typeof node !== 'object') return
+      if (typeof node.children[0] === 'string' && typeof node.tag === 'string') parts.push(node.children.join(''))
+      for (const child of node.children || []) walk(child)
+    }
+    walk(tip)
+    return parts.join('|')
+  }
+
+  const todayText = tooltipTextAt(6)
+  assert.match(todayText, /Tokens\|96k/)
+  assert.match(todayText, /输入·缓存未命中\|800/)
+  assert.match(todayText, /输入·缓存命中\|95\.2k/)
+  assert.match(todayText, /输出\|0/)
+  assert.match(todayText, /缓存命中率\|99\.2%/)
+  assert.doesNotMatch(todayText, /缓存写入/)
+  assert.match(todayText, /请求\|10/)
+  assert.match(todayText, /成功\|9/)
+  assert.match(todayText, /失败\|1/)
+  assert.doesNotMatch(todayText, /细分数据回填中/)
+
+  const writeText = tooltipTextAt(4)
+  assert.match(writeText, /Tokens\|54k/)
+  assert.match(writeText, /输入·缓存未命中\|11k/)
+  assert.match(writeText, /输入·缓存命中\|27k/)
+  assert.match(writeText, /缓存写入\|10k/)
+  assert.match(writeText, /输出\|6k/)
+  assert.match(writeText, /缓存命中率\|56\.3%/)
+  assert.match(writeText, /请求\|6/)
+
+  // truly zero usage (tokens === 0) shows real zeros and an em-dash rate
+  const zeroText = tooltipTextAt(0)
+  assert.match(zeroText, /Tokens\|0/)
+  assert.match(zeroText, /输入·缓存未命中\|0/)
+  assert.match(zeroText, /输入·缓存命中\|0/)
+  assert.match(zeroText, /输出\|0/)
+  assert.match(zeroText, /缓存命中率\|—/)
+  assert.doesNotMatch(zeroText, /缓存写入/)
+  assert.doesNotMatch(zeroText, /细分数据回填中/)
+})
+
+test('modal: tooltip shows the backfill hint for legacy tokens with no breakdown, but real zeros when tokens=0', async () => {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  const target = { clientWidth: 320, clientHeight: 180 }
+  const slotCenterOf = (index) => 52 + ((320 - 52 - 52) / 7) * (index + 0.5)
+  const renderTooltipAt = async (days, index) => {
+    const store = readyStore({ body: { ok: true, date: '2026-12-15', tokens: 1, calls: 1, success: 1, failure: 0, days } })
+    await store.refresh()
+    const openStore = makeOpenStore()
+    const Modal = createModalComponent(modalDeps(store, openStore))
+    openStore.toggle()
+    const chartBlock = findTag(Modal(), 'div').find((node) => node.props.className === 'dtt-chart')
+    chartBlock.props.onPointerMove({ offsetX: slotCenterOf(index), currentTarget: target })
+    const tip = findTag(Modal(), 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
+    const parts = []
+    const walk = (node) => {
+      if (!node || typeof node !== 'object') return
+      if (typeof node.children[0] === 'string' && typeof node.tag === 'string') parts.push(node.children.join(''))
+      for (const child of node.children || []) walk(child)
+    }
+    walk(tip)
+    openStore.close()
+    return parts.join('|')
+  }
+  const legacyText = await renderTooltipAt(WEEK_DAYS, 6)
+  assert.match(legacyText, /Tokens\|96k/)
+  assert.match(legacyText, /请求\|10/)
+  assert.match(legacyText, /成功\|9/)
+  assert.match(legacyText, /失败\|1/)
+  assert.match(legacyText, /细分数据回填中/)
+  assert.doesNotMatch(legacyText, /输入·缓存未命中/)
+  assert.doesNotMatch(legacyText, /输入·缓存命中/)
+  assert.doesNotMatch(legacyText, /缓存命中率/)
+
+  const zeroText = await renderTooltipAt(WEEK_DAYS, 0)
+  assert.match(zeroText, /Tokens\|0/)
+  assert.match(zeroText, /输入·缓存未命中\|0/)
+  assert.match(zeroText, /输入·缓存命中\|0/)
+  assert.match(zeroText, /输出\|0/)
+  assert.match(zeroText, /缓存命中率\|—/)
+  assert.doesNotMatch(zeroText, /细分数据回填中/)
+})
+
+test('modal: tooltip formats token amounts compactly including 亿 above 100M and keeps counters exact', async () => {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  const days = ['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14'].map((date) => ({
+    date, tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, calls: 0, success: 0, failure: 0,
+  }))
+  days.push({
+    date: '2026-12-15', tokens: 131103123, inputTokens: 13103123, cacheReadTokens: 100000000,
+    cacheWriteTokens: 0, outputTokens: 18000000, calls: 3, success: 2, failure: 1,
+  })
+  const store = readyStore({
+    body: {
+      ok: true, date: '2026-12-15', tokens: 131103123, calls: 3, success: 2, failure: 1, days,
+    },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const Modal = createModalComponent(modalDeps(store, openStore))
+  openStore.toggle()
+  const chartBlock = findTag(Modal(), 'div').find((node) => node.props.className === 'dtt-chart')
+  const target = { clientWidth: 320, clientHeight: 180 }
+  const slotCenterOf = (index) => 52 + ((320 - 52 - 52) / 7) * (index + 0.5)
+  chartBlock.props.onPointerMove({ offsetX: slotCenterOf(6), currentTarget: target })
+  const tip = findTag(Modal(), 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
+  const parts = []
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return
+    if (typeof node.children[0] === 'string' && typeof node.tag === 'string') parts.push(node.children.join(''))
+    for (const child of node.children || []) walk(child)
+  }
+  walk(tip)
+  const text = parts.join('|')
+  assert.match(text, /Tokens\|1\.31亿/)
+  assert.match(text, /输入·缓存未命中\|13\.1M/)
+  assert.match(text, /输入·缓存命中\|100M/)
+  assert.doesNotMatch(text, /缓存写入/)
+  assert.match(text, /输出\|18M/)
+  assert.match(text, /缓存命中率\|88\.4%/)
+  assert.match(text, /请求\|3/)
+  assert.match(text, /成功\|2/)
+  assert.match(text, /失败\|1/)
+  assert.doesNotMatch(text, /131,103,123/)
+})
+
+test('modal: tooltip divider separates the token block from request rows in known, backfill and zero states', async () => {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  const target = { clientWidth: 320, clientHeight: 180 }
+  const slotCenterOf = (index) => 52 + ((320 - 52 - 52) / 7) * (index + 0.5)
+  const tipAt = async (days, index) => {
+    const store = readyStore({ body: { ok: true, date: '2026-12-15', tokens: 1, calls: 1, success: 1, failure: 0, days } })
+    await store.refresh()
+    const openStore = makeOpenStore()
+    const Modal = createModalComponent(modalDeps(store, openStore))
+    openStore.toggle()
+    const chartBlock = findTag(Modal(), 'div').find((node) => node.props.className === 'dtt-chart')
+    chartBlock.props.onPointerMove({ offsetX: slotCenterOf(index), currentTarget: target })
+    const tip = findTag(Modal(), 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
+    openStore.close()
+    return tip
+  }
+  const rowIndex = (tip, label) => tip.children.findIndex((node) => node.props
+    && node.props.className === 'dtt-tooltip-row'
+    && node.children[0]
+    && node.children[0].children[0] === label)
+  const dividerOf = (tip) => {
+    const dividers = tip.children.filter((node) => node.props && node.props.className === 'dtt-tooltip-divider')
+    assert.equal(dividers.length, 1)
+    assert.equal(dividers[0].tag, 'div')
+    assert.equal(dividers[0].props['aria-hidden'], 'true')
+    assert.equal(dividers[0].children.length, 0)
+    const dividerIndex = tip.children.indexOf(dividers[0])
+    const tokensIndex = rowIndex(tip, 'Tokens')
+    const requestIndex = rowIndex(tip, '请求')
+    assert.ok(tokensIndex >= 0, 'Tokens row renders')
+    assert.ok(dividerIndex > tokensIndex, 'divider follows the token block')
+    assert.ok(requestIndex > dividerIndex, 'request rows follow the divider')
+    assert.equal(requestIndex, dividerIndex + 1, 'request block starts immediately after the divider')
+    return dividerIndex
+  }
+
+  const known = await tipAt(WEEK_BREAKDOWN_DAYS, 6)
+  const knownDivider = dividerOf(known)
+  assert.ok(rowIndex(known, '输入·缓存未命中') < knownDivider)
+  assert.ok(rowIndex(known, '缓存命中率') < knownDivider)
+  assert.ok(rowIndex(known, '失败') > knownDivider)
+
+  const backfill = await tipAt(WEEK_DAYS, 6)
+  const backfillDivider = dividerOf(backfill)
+  const noteIndex = backfill.children.findIndex((node) => node.props && node.props.className === 'dtt-tooltip-note')
+  assert.ok(noteIndex >= 0, 'backfill hint renders')
+  assert.ok(noteIndex < backfillDivider, 'backfill hint stays in the token block')
+  assert.equal(rowIndex(backfill, '缓存命中率'), -1)
+
+  const zero = await tipAt(WEEK_DAYS, 0)
+  const zeroDivider = dividerOf(zero)
+  assert.ok(rowIndex(zero, '输入·缓存未命中') < zeroDivider)
+  assert.ok(rowIndex(zero, '缓存命中率') < zeroDivider)
+  assert.equal(zero.children.some((node) => node.props && node.props.className === 'dtt-tooltip-note'), false)
+})
+
+test('modal: details table shows token breakdown columns with exact values, per-day rates and 7-day totals', async () => {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  const store = readyStore({
+    body: {
+      ok: true, date: '2026-12-15', tokens: 96000, calls: 10, success: 9, failure: 1,
+      inputTokens: 800, cacheReadTokens: 95200, cacheWriteTokens: 0, outputTokens: 0,
+      days: WEEK_BREAKDOWN_DAYS,
+    },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const Modal = createModalComponent(modalDeps(store, openStore))
+  openStore.toggle()
+  const detailsBtn = findTag(Modal(), 'button').find((node) => node.props['aria-controls'] === 'dtt-week-body')
+  detailsBtn.props.onClick()
+  const table = findTag(Modal(), 'table')[0]
+  const headerCells = findTag(table, 'thead')[0].children[0].children
+  assert.equal(headerCells.length, 11)
+  assert.deepEqual(headerCells.map((cell) => cell.children[0]), [
+    '日期', 'Tokens', '输入·缓存未命中', '输入·缓存命中', '缓存写入', '输出', '缓存命中率', '请求', '成功', '失败', '成功率',
+  ])
+  const rows = findTag(table, 'tbody')[0].children
+  assert.equal(rows.length, 7)
+  const cellsOf = (row) => row.children.slice(1).map((cell) => cell.children[0])
+  assert.deepEqual(cellsOf(rows[0]), ['96,000', '800', '95,200', '0', '0', '99.2%', '10', '9', '1', '90%'])
+  assert.deepEqual(cellsOf(rows[1]), ['45,000', '5,000', '38,000', '0', '2,000', '88.4%', '5', '4', '1', '80%'])
+  assert.deepEqual(cellsOf(rows[2]), ['54,000', '11,000', '27,000', '10,000', '6,000', '56.3%', '6', '6', '0', '100%'])
+  assert.deepEqual(cellsOf(rows[3]), ['0', '0', '0', '0', '0', '—', '0', '0', '0', '—'])
+  assert.deepEqual(cellsOf(rows[4]), ['30,000', '5,000', '20,000', '0', '5,000', '80%', '4', '3', '1', '75%'])
+  assert.deepEqual(cellsOf(rows[5]), ['12,000', '4,800', '4,800', '0', '2,400', '50%', '2', '2', '0', '100%'])
+  assert.deepEqual(cellsOf(rows[6]), ['0', '0', '0', '0', '0', '—', '0', '0', '0', '—'])
+  // the cache-write column stays present even on its all-zero days
+  assert.equal(rows[0].children[4].children[0], '0')
+  assert.equal(rows[3].children[4].children[0], '0')
+  const totalRow = findTag(table, 'tfoot')[0].children[0]
+  assert.equal(totalRow.children.length, 11)
+  assert.deepEqual(cellsOf(totalRow), [
+    '237,000', '26,600', '185,000', '10,000', '15,400', '83.5%', '27', '24', '3', '88.9%',
+  ])
+})
+
+test('modal: details table marks unknown legacy breakdowns with em dashes and keeps totals unknown when any day is unknown', async () => {
+  const { createModalComponent } = harness.mods.get('client.modal.js').exports
+  const days = WEEK_BREAKDOWN_DAYS.map((day) => ({ ...day }))
+  days[1] = { date: '2026-12-10', tokens: 12000, calls: 2, success: 2, failure: 0 }
+  const store = readyStore({
+    body: { ok: true, date: '2026-12-15', tokens: 1, calls: 1, success: 1, failure: 0, days },
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const Modal = createModalComponent(modalDeps(store, openStore))
+  openStore.toggle()
+  const detailsBtn = findTag(Modal(), 'button').find((node) => node.props['aria-controls'] === 'dtt-week-body')
+  detailsBtn.props.onClick()
+  const table = findTag(Modal(), 'table')[0]
+  const rows = findTag(table, 'tbody')[0].children
+  const cellsOf = (row) => row.children.slice(1).map((cell) => cell.children[0])
+  // known rows keep their exact breakdown values
+  assert.deepEqual(cellsOf(rows[0]), ['96,000', '800', '95,200', '0', '0', '99.2%', '10', '9', '1', '90%'])
+  // 12-10 is the legacy unknown row (sixth row, newest first)
+  assert.deepEqual(cellsOf(rows[5]), ['12,000', '—', '—', '—', '—', '—', '2', '2', '0', '100%'])
+  // real zero days still show zero details and an em-dash hit rate
+  assert.deepEqual(cellsOf(rows[6]), ['0', '0', '0', '0', '0', '—', '0', '0', '0', '—'])
+  // one unknown day makes the summed breakdown and its hit rate unknown too
+  const totalRow = findTag(table, 'tfoot')[0].children[0]
+  assert.deepEqual(cellsOf(totalRow), [
+    '237,000', '—', '—', '—', '—', '—', '27', '24', '3', '88.9%',
+  ])
+})
+
+test('locale: zh/en dictionaries provide the breakdown tooltip keys and backfill hint', async () => {
+  const { ZH, EN } = harness.mods.get('client.locale.js').exports
+  const keys = ['tooltipInputMiss', 'tooltipInputHit', 'tooltipCacheWrite', 'tooltipOutput', 'tooltipCacheHitRate', 'tooltipBackfilling']
+  for (const key of keys) {
+    assert.equal(typeof ZH[key], 'string', `ZH ${key}`)
+    assert.ok(ZH[key].length > 0, `ZH ${key} non-empty`)
+    assert.equal(typeof EN[key], 'string', `EN ${key}`)
+    assert.ok(EN[key].length > 0, `EN ${key} non-empty`)
+  }
+  assert.equal(ZH.tooltipInputMiss, '输入·缓存未命中')
+  assert.equal(ZH.tooltipInputHit, '输入·缓存命中')
+  assert.equal(ZH.tooltipCacheWrite, '缓存写入')
+  assert.equal(ZH.tooltipOutput, '输出')
+  assert.equal(ZH.tooltipCacheHitRate, '缓存命中率')
+  assert.equal(ZH.tooltipBackfilling, '细分数据回填中')
+  assert.equal(EN.tooltipInputMiss, 'Input · cache miss')
+  assert.equal(EN.tooltipInputHit, 'Input · cache hit')
+  assert.equal(EN.tooltipCacheWrite, 'Cache write')
+  assert.equal(EN.tooltipOutput, 'Output')
+  assert.equal(EN.tooltipCacheHitRate, 'Cache hit rate')
+  assert.equal(EN.tooltipBackfilling, 'Backfilling breakdown')
+})
+
+test('modal: tooltipPlacement keeps a tall tooltip pinned inside the chart top and never above its floor', async () => {
+  const { tooltipPlacement } = harness.mods.get('client.modal.js').exports
+  // taller than the 180px chart: top is pinned to the container top instead of going negative
+  assert.deepEqual(tooltipPlacement(100, 20, 180, 200, 320, 180), { side: 'right', left: 112, top: 0 })
+  assert.deepEqual(tooltipPlacement(250, 10, 180, 200, 320, 180), { side: 'left', left: 58, top: 0 })
+  // with a negative dialog floor the tall card stops at the floor, not above the dialog
+  assert.deepEqual(tooltipPlacement(100, 20, 180, 200, 320, 180, 12, -30), { side: 'right', left: 112, top: -30 })
+  // at the scaled 0.8 chart height (~217px) an 8-9 row card fits with its top clamped at 0
+  assert.deepEqual(tooltipPlacement(100, 30, 180, 190, 320, 217, 12, 0), { side: 'right', left: 112, top: 0 })
+  assert.deepEqual(tooltipPlacement(100, 80, 180, 190, 320, 217, 12, 0), { side: 'right', left: 112, top: 0 })
+  // a fitting card still rides above the pointer and clamps at containerHeight - height
+  assert.deepEqual(tooltipPlacement(100, 200, 180, 150, 320, 217, 12, 0), { side: 'right', left: 112, top: 38 })
 })
