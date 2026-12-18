@@ -9,6 +9,7 @@ import {
   isDayKey,
   shiftDateKey,
   recentWindowKeys,
+  windowBounds,
   isInWindow,
   usageTokens,
   usageBreakdown,
@@ -112,6 +113,25 @@ test('isInWindow accepts only the 7 real days ending today', () => {
   assert.equal(isInWindow('2026-12-08', today), false)
   assert.equal(isInWindow('2026-12-16', today), false)
   assert.equal(isInWindow('2026-02-30', today), false)
+})
+
+test('window bounds and extreme year edges behave consistently', () => {
+  const today = '2026-12-15'
+  assert.deepEqual(windowBounds(today), { fromKey: '2026-12-09', toKey: today })
+  assert.equal(windowBounds('2026-02-30'), null)
+  assert.equal(windowBounds('not-a-day'), null)
+  assert.equal(isInWindow(day(-6), TODAY), true)
+  assert.equal(isInWindow(day(-7), TODAY), false)
+  assert.equal(isInWindow(day(1), TODAY), false)
+  assert.equal(isInWindow(TODAY, 'not-a-day'), false)
+  assert.equal(isInWindow(`${TODAY}\n`, TODAY), false)
+  assert.deepEqual(recentWindowKeys('not-a-day'), [])
+  assert.equal(isInWindow('0000-01-01', '0000-01-07'), true)
+  assert.equal(isInWindow('0000-01-07', '0000-01-07'), true)
+  assert.equal(isInWindow('0000-01-08', '0000-01-07'), false)
+  assert.equal(shiftDateKey('0000-01-01', -1), null)
+  assert.equal(shiftDateKey('9999-12-31', 1), null)
+  assert.equal(shiftDateKey('9999-12-31', 1e15), null)
 })
 
 test('emptyLedger is v5 with no sessions and empty derived days', () => {
@@ -480,6 +500,45 @@ test('applyLiveUsage dedupeSeq makes direct live updates idempotent for already-
   // pending-style callers leave dedupeSeq off: an unadopted older seq still applies
   const noDedupe = applyLiveUsage(next, { sessionId: 's', seq: 1, tokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0, at }, TODAY)
   assert.deepEqual(noDedupe.days[TODAY], { tokens: 15, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 2, failure: 1 })
+})
+
+test('cross-day live updates drop out-of-window days and keep legacyDays across replaceSessionPartition', () => {
+  const atBoundary = new Date(`${day(-6)}T23:59:00`)
+  const atTooOld = new Date(`${day(-7)}T23:59:00`)
+  const atFuture = new Date(`${day(1)}T00:00:00`)
+  const legacyDay = { tokens: 5, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 }
+  const ledger = parseLedgerValue({
+    version: 5,
+    sessions: {},
+    legacyDays: {
+      [day(-6)]: legacyDay,
+      [day(-7)]: { tokens: 9, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 },
+    },
+  }, TODAY).ledger
+  assert.deepEqual(ledger.legacyDays, { [day(-6)]: legacyDay })
+
+  const event = (when) => ({ sessionId: 's', seq: null, tokens: 4, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0, at: when })
+  let next = applyLiveUsage(ledger, event(atBoundary), TODAY)
+  assert.notEqual(next, ledger)
+  assert.equal(next.days[day(-6)].tokens, 9)
+  assert.equal(next.days[TODAY], undefined)
+  assert.equal(applyLiveUsage(next, event(atTooOld), TODAY), next)
+  assert.equal(applyLiveUsage(next, event(atFuture), TODAY), next)
+
+  next = replaceSessionPartition(next, 's', {
+    updatedAt: null,
+    maxSeq: null,
+    days: {
+      [day(-6)]: { tokens: 1, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 },
+      [day(-7)]: { tokens: 2, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 },
+      '2026-02-30': { tokens: 3, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, success: 1, failure: 0 },
+    },
+  }, TODAY)
+  assert.deepEqual(Object.keys(next.sessions.s.days), [day(-6)])
+  assert.deepEqual(next.legacyDays, { [day(-6)]: legacyDay })
+  assert.equal(next.days[day(-6)].tokens, 6)
+  assert.equal(next.days[day(-7)], undefined)
+  assert.deepEqual(next.days, aggregateDays(next.sessions, next.legacyDays, TODAY))
 })
 
 test('applyPendingEvents skips only adopted snapshots at or below their maxSeq and applies everything else', () => {

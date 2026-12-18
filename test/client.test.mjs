@@ -951,6 +951,97 @@ test('store: unchanged days do not emit, changed days do; failures keep ready da
   t.mock.timers.reset()
 })
 
+function deferredFetch() {
+  const calls = []
+  const fetchImpl = (url, init) => {
+    let resolve
+    let reject
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+    calls.push({ url, init, resolve, reject })
+    return promise
+  }
+  return { fetchImpl, calls }
+}
+
+function okResponse(body) {
+  return { ok: true, json: async () => body }
+}
+
+test('store: overlapping refreshes keep the newest request only (old success cannot overwrite)', async () => {
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+  const { fetchImpl, calls } = deferredFetch()
+  const store = createTodayTokensStore({ fetchImpl })
+
+  const first = store.refresh()
+  const second = store.refresh()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].url, calls[1].url)
+  assert.deepEqual(calls[0].init, calls[1].init, 'fetch params are unchanged')
+
+  // newer response arrives first
+  calls[1].resolve(okResponse({ ok: true, date: '2026-12-15', tokens: 200, calls: 2 }))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(store.getSnapshot().status, 'ready')
+  assert.equal(store.getSnapshot().tokens, 200)
+
+  // older response arrives last with stale data: it must be ignored
+  calls[0].resolve(okResponse({ ok: true, date: '2026-12-15', tokens: 100, calls: 1 }))
+  await Promise.all([first, second])
+  assert.equal(store.getSnapshot().status, 'ready')
+  assert.equal(store.getSnapshot().tokens, 200)
+  assert.equal(store.getSnapshot().calls, 2)
+  assert.equal(store.getSnapshot().stale, false)
+})
+
+test('store: an older failed refresh cannot mark the newer ready snapshot stale', async () => {
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+  const { fetchImpl, calls } = deferredFetch()
+  const store = createTodayTokensStore({ fetchImpl })
+
+  const first = store.refresh()
+  const second = store.refresh()
+  assert.equal(calls.length, 2)
+
+  calls[1].resolve(okResponse({ ok: true, date: '2026-12-15', tokens: 300, calls: 3 }))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(store.getSnapshot().tokens, 300)
+  assert.equal(store.getSnapshot().stale, false)
+
+  calls[0].reject(new Error('old request failed'))
+  await Promise.all([first, second])
+  assert.equal(store.getSnapshot().status, 'ready')
+  assert.equal(store.getSnapshot().tokens, 300)
+  assert.equal(store.getSnapshot().stale, false)
+})
+
+test('store: the newest failed refresh still marks ready data stale (old success ignored)', async () => {
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+  const { fetchImpl, calls } = deferredFetch()
+  const store = createTodayTokensStore({ fetchImpl })
+
+  const initial = store.refresh()
+  calls[0].resolve(okResponse({ ok: true, date: '2026-12-15', tokens: 100, calls: 1 }))
+  await initial
+  assert.equal(store.getSnapshot().tokens, 100)
+  assert.equal(store.getSnapshot().stale, false)
+
+  const first = store.refresh()
+  const second = store.refresh()
+  assert.equal(calls.length, 3)
+
+  // older request succeeds first: ignored because a newer request is in flight
+  calls[1].resolve(okResponse({ ok: true, date: '2026-12-15', tokens: 50, calls: 1 }))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(store.getSnapshot().tokens, 100)
+
+  // newest request fails: ready snapshot keeps old value and is marked stale
+  calls[2].reject(new Error('newest request failed'))
+  await Promise.all([first, second])
+  assert.equal(store.getSnapshot().status, 'ready')
+  assert.equal(store.getSnapshot().tokens, 100)
+  assert.equal(store.getSnapshot().stale, true)
+})
+
 function makeOpenStore() {
   return harness.mods.get('client.store.js').exports.createOpenStore()
 }
@@ -1072,6 +1163,7 @@ function createStatefulModalHarness(store, openStore, options = {}) {
     }
   }
   const deps = modalDeps(store, openStore)
+  if (typeof options.t === 'function') deps.t = options.t
   const gaugeCalls = []
   const gaugeSpy = {
     ...deps.gauge,
@@ -1081,8 +1173,13 @@ function createStatefulModalHarness(store, openStore, options = {}) {
     },
   }
   const chartCalls = []
+  const layoutCalls = []
   const chartSpy = {
     ...deps.chart,
+    layoutChart(width, height, days) {
+      layoutCalls.push({ width, height, days })
+      return deps.chart.layoutChart(width, height, days)
+    },
     drawChart(ctx, geometry, days, options) {
       chartCalls.push({ options, geometry, days })
     },
@@ -1295,6 +1392,7 @@ function createStatefulModalHarness(store, openStore, options = {}) {
     restore,
     gaugeCalls,
     chartCalls,
+    layoutCalls,
     gaugeCanvas,
     gaugeCenter,
     chartCanvas,
@@ -2970,7 +3068,11 @@ test('modal: fits the dialog on small viewports and refits on details, refresh a
   const dispatchResize = () => {
     for (const listener of [...resizeListeners]) listener()
   }
+  const flushRaf = () => env.runRaf(0)
   try {
+    // reduced motion keeps the chart draw synchronous, so the only rAF
+    // frames in this test are the resize coalescing frames
+    globalThis.matchMedia = () => ({ matches: true })
     openStore.toggle()
     // loading → ready: no fit until the loaded dialog content is mounted
     const loading = env.render()
@@ -2990,7 +3092,21 @@ test('modal: fits the dialog on small viewports and refits on details, refresh a
     globalThis.window.innerHeight = 500
     env.dialogMetrics.writes.length = 0
     dispatchResize()
+    assert.deepEqual(env.dialogMetrics.writes, [], 'resize fit is deferred to the next frame')
+    assert.equal(env.rafCallbacks.size, 1, 'one resize frame is scheduled')
+    flushRaf()
     assert.deepEqual(env.dialogMetrics.writes, ['1', '0.8'])
+    assert.equal(env.rafCallbacks.size, 0)
+
+    // several resize events in one frame share one coalesced refit
+    env.dialogMetrics.writes.length = 0
+    dispatchResize()
+    dispatchResize()
+    dispatchResize()
+    assert.equal(env.rafCallbacks.size, 1, 'multiple resize events share one scheduled frame')
+    assert.deepEqual(env.dialogMetrics.writes, [], 'no fit runs before that frame')
+    flushRaf()
+    assert.deepEqual(env.dialogMetrics.writes, ['1', '0.8'], 'the coalesced frame fits exactly once')
 
     // resize refits and explicitly redraws the chart at its new measured size
     env.chartCanvas.state.clientWidth = 420
@@ -2999,6 +3115,8 @@ test('modal: fits the dialog on small viewports and refits on details, refresh a
     globalThis.window.innerHeight = 639
     env.dialogMetrics.writes.length = 0
     dispatchResize()
+    assert.deepEqual(env.dialogMetrics.writes, [], 'resize fit waits for the frame')
+    flushRaf()
     assert.deepEqual(env.dialogMetrics.writes, ['1', '0.847'])
     assert.ok(env.chartCalls.length > callsBeforeResize, 'fit triggers a redraw')
     assert.equal(env.chartCalls.at(-1).geometry.width, 420)
@@ -3008,6 +3126,7 @@ test('modal: fits the dialog on small viewports and refits on details, refresh a
     globalThis.window.innerHeight = 1000
     env.dialogMetrics.writes.length = 0
     dispatchResize()
+    flushRaf()
     assert.deepEqual(env.dialogMetrics.writes, ['1'])
     assert.equal(env.chartCalls.at(-1).geometry.width, 420)
 
@@ -3030,13 +3149,23 @@ test('modal: fits the dialog on small viewports and refits on details, refresh a
     assert.deepEqual(env.dialogMetrics.writes, ['1', '0.847'])
     assert.equal(resizeListeners.size, 1)
 
-    // closing removes the listener; a later resize no longer does anything
+    // closing removes the listener and cancels a pending resize frame
+    globalThis.window.innerHeight = 500
+    env.dialogMetrics.writes.length = 0
+    dispatchResize()
+    const pendingResizeIds = [...env.rafCallbacks.keys()]
+    assert.equal(pendingResizeIds.length, 1, 'a resize frame is pending before close')
     openStore.close()
     const closed = env.render()
     env.runEffects(closed)
     assert.equal(resizeListeners.size, 0, 'cleanup removes the resize listener')
+    assert.equal(env.rafCallbacks.size, 0, 'cleanup cancels the pending resize frame')
+    assert.ok(pendingResizeIds.every((id) => env.canceledRaf.includes(id)), 'the pending resize frame is cancelled')
+    flushRaf()
+    assert.deepEqual(env.dialogMetrics.writes, [], 'the cancelled resize frame never fits')
     const callsAfterClose = env.chartCalls.length
     dispatchResize()
+    flushRaf()
     assert.equal(env.chartCalls.length, callsAfterClose)
 
     // reopening with data already loaded fits again
@@ -3053,6 +3182,192 @@ test('modal: fits the dialog on small viewports and refits on details, refresh a
     env.restore()
     if (savedWindow === undefined) delete globalThis.window
     else globalThis.window = savedWindow
+  }
+})
+
+test('modal: resize refit stays synchronous when requestAnimationFrame is unavailable', async () => {
+  const store = await createReadyStoreWithDays()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore, { dialogContentHeight: 716 })
+  const savedWindow = globalThis.window
+  const resizeListeners = new Set()
+  globalThis.window = {
+    innerHeight: 639,
+    addEventListener(type, fn) {
+      if (type === 'resize') resizeListeners.add(fn)
+    },
+    removeEventListener(type, fn) {
+      if (type === 'resize') resizeListeners.delete(fn)
+    },
+  }
+  const dispatchResize = () => {
+    for (const listener of [...resizeListeners]) listener()
+  }
+  try {
+    globalThis.matchMedia = () => ({ matches: true })
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    assert.equal(resizeListeners.size, 1)
+    assert.deepEqual(env.dialogMetrics.writes, ['1', '0.847'])
+
+    // without rAF the same listener still refits synchronously
+    globalThis.requestAnimationFrame = undefined
+    globalThis.window.innerHeight = 500
+    env.chartCanvas.state.clientWidth = 320
+    env.chartCanvas.state.clientHeight = 160
+    env.dialogMetrics.writes.length = 0
+    const callsBefore = env.chartCalls.length
+    dispatchResize()
+    assert.deepEqual(env.dialogMetrics.writes, ['1', '0.8'], 'fit runs synchronously without rAF')
+    assert.ok(env.chartCalls.length > callsBefore, 'the no-rAF fit redraws the chart synchronously')
+    assert.equal(env.chartCalls.at(-1).geometry.width, 320)
+    assert.equal(env.chartCalls.at(-1).geometry.height, 160)
+
+    openStore.close()
+    env.runEffects(env.render())
+    assert.equal(resizeListeners.size, 0, 'cleanup removes the resize listener')
+  } finally {
+    env.restore()
+    if (savedWindow === undefined) delete globalThis.window
+    else globalThis.window = savedWindow
+  }
+})
+
+test('modal: geometry and x labels reuse cached work and invalidate on resize, data and today changes', async () => {
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+  const refreshedDays = [
+    { date: '2026-12-12', tokens: 0, calls: 0, success: 0, failure: 0 },
+    { date: '2026-12-13', tokens: 54000, calls: 6, success: 6, failure: 0 },
+    { date: '2026-12-14', tokens: 45000, calls: 5, success: 4, failure: 1 },
+    { date: '2026-12-15', tokens: 96000, calls: 10, success: 9, failure: 1 },
+    { date: '2026-12-16', tokens: 777000, calls: 7, success: 7, failure: 0 },
+  ]
+  const store = createTodayTokensStore({
+    fetchImpl: fakeFetch([
+      { body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS } },
+      { body: { ok: true, date: '2026-12-16', tokens: 777000, calls: 7, success: 7, failure: 0, days: refreshedDays } },
+    ]),
+  })
+  await store.refresh()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore)
+  try {
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    // every synchronous open-time draw shares width 560, height 180 and
+    // the same days array, so geometry is laid out once
+    assert.equal(env.layoutCalls.length, 1, 'the open paints reuse one layout')
+    assert.equal(env.chartCalls.at(-1).geometry.width, 560)
+    assert.equal(env.chartCalls.at(-1).options.labels.days.length, 7)
+    assert.equal(env.chartCalls.at(-1).options.labels.days.at(-1), '今天')
+    assert.equal(env.chartCalls.at(-1).options.labels.days[0], '12-09')
+
+    // let the open draw animation finish
+    env.runRaf(performance.now() + 2000)
+    assert.equal(env.chartCalls.at(-1).options.progress, 1)
+    assert.equal(env.layoutCalls.length, 1, 'animation frames reuse the cached layout')
+
+    // hover frames and pointer moves reuse the same geometry
+    const chartNode = findTag(opened.tree, 'div').find((node) => node.props.className === 'dtt-chart')
+    const slotCenterOf = (index, width = 560, count = 7) => 52 + ((width - 104) / count) * (index + 0.5)
+    const callsBeforeHover = env.chartCalls.length
+    chartNode.props.onPointerMove({
+      offsetX: slotCenterOf(2),
+      offsetY: 100,
+      currentTarget: { clientWidth: 560, clientHeight: 180 },
+    })
+    for (let frame = 0; frame < 5; frame += 1) {
+      const callbacks = [...env.rafCallbacks.values()]
+      env.rafCallbacks.clear()
+      for (const callback of callbacks) callback(performance.now())
+    }
+    assert.equal(env.chartCalls.length, callsBeforeHover + 5, 'hover frames repaint the chart')
+    assert.equal(env.layoutCalls.length, 1, 'hover frames and pointer moves never re-run layoutChart')
+
+    // resize changes width -> layout invalidates
+    env.chartCanvas.state.clientWidth = 520
+    env.chartCanvas.state.clientHeight = 180
+    env.resizeCallbacks[0]()
+    assert.equal(env.layoutCalls.length, 2, 'a resize recomputes geometry')
+    assert.equal(env.layoutCalls.at(-1).width, 520)
+    assert.equal(env.chartCalls.at(-1).geometry.width, 520)
+    // later pointer moves at the same size keep the resized geometry
+    chartNode.props.onPointerMove({
+      offsetX: slotCenterOf(1, 520, 7),
+      offsetY: 100,
+      currentTarget: { clientWidth: 560, clientHeight: 180 },
+    })
+    assert.equal(env.layoutCalls.length, 2, 'pointer moves reuse the resized geometry')
+
+    // data refresh -> new days array invalidates geometry and labels
+    await store.refresh()
+    const refreshed = env.render()
+    env.runEffects(refreshed)
+    assert.equal(env.layoutCalls.length, 3, 'a data refresh recomputes geometry')
+    assert.equal(env.layoutCalls.at(-1).days, store.getSnapshot().days)
+    assert.equal(env.chartCalls.at(-1).geometry.slots.length, 5)
+    assert.deepEqual(env.chartCalls.at(-1).options.labels.days, [
+      '12-12', '12-13', '12-14', '12-15', '今天',
+    ])
+    assert.equal(env.chartCalls.at(-1).options.labels.days.length, 5)
+
+    // pointer hit-testing uses the refreshed 5-slot geometry: this x maps
+    // to slot 4 in the new layout (and slot 6 in the old 7-slot one)
+    const refreshedChart = findTag(refreshed.tree, 'div').find((node) => node.props.className === 'dtt-chart')
+    refreshedChart.props.onPointerMove({
+      offsetX: slotCenterOf(4, 520, 5),
+      offsetY: 100,
+      currentTarget: { clientWidth: 520, clientHeight: 180 },
+    })
+    assert.equal(env.layoutCalls.length, 3, 'pointer hit-testing reuses the refreshed geometry')
+    const hovered = env.render()
+    const tooltip = findTag(hovered.tree, 'div').find((node) => String(node.props.className).includes('dtt-tooltip'))
+    assert.match(tooltip.props.className, /dtt-tooltip-visible/)
+    const tooltipText = []
+    const walk = (node) => {
+      if (!node || typeof node !== 'object') return
+      if (typeof node.children[0] === 'string' && typeof node.tag === 'string') tooltipText.push(node.children.join(''))
+      for (const child of node.children || []) walk(child)
+    }
+    walk(tooltip)
+    assert.match(tooltipText.join('|'), /今天 12-16/)
+    openStore.close()
+    env.runEffects(env.render())
+  } finally {
+    env.restore()
+  }
+})
+
+test('modal: x labels repaint when locale text changes without a data refresh', async () => {
+  const store = await createReadyStoreWithDays()
+  const openStore = makeOpenStore()
+  let language = 'zh'
+  const baseT = modalT()
+  const t = (key, vars) => (key === 'todayMark' && language === 'en' ? 'Today' : baseT(key, vars))
+  const env = createStatefulModalHarness(store, openStore, { t })
+  try {
+    globalThis.matchMedia = () => ({ matches: true })
+    openStore.toggle()
+    const opened = env.render()
+    env.runEffects(opened, true)
+    assert.equal(env.chartCalls.at(-1).options.labels.days.at(-1), '今天')
+
+    // same snapshot and dimensions, only the locale template text changes
+    language = 'en'
+    const callsBefore = env.chartCalls.length
+    const switched = env.render()
+    env.runEffects(switched)
+    assert.ok(env.chartCalls.length > callsBefore, 'a locale label change repaints the chart')
+    assert.equal(env.chartCalls.at(-1).options.labels.days.at(-1), 'Today')
+
+    // a render whose labels did not change triggers no label repaint
+    const callsAfter = env.chartCalls.length
+    env.runEffects(env.render())
+    assert.equal(env.chartCalls.length, callsAfter)
+  } finally {
+    env.restore()
   }
 })
 
@@ -3785,6 +4100,52 @@ test('chart: hover weight helpers target slots and interpolate continuously', as
   ]) {
     assert.equal(emphasizeColor(bad, 1), bad)
   }
+})
+
+test('chart: emphasizeColor caches parsed colors across repeated calls without stale results', async () => {
+  const { emphasizeColor } = harness.mods.get('client.chart.js').exports
+  const mixToken = 'color-mix(in srgb, #4f8cff 55%, #ffffff)'
+  const expectedMix = [
+    [0, mixToken],
+    [0.25, 'rgb(162, 197, 255)'],
+    [0.5, 'rgb(166, 202, 255)'],
+    [1, 'rgb(174, 211, 255)'],
+  ]
+  // same base color, different weights, repeated in both orders
+  for (const [weight, expected] of expectedMix) {
+    assert.equal(emphasizeColor(mixToken, weight), expected)
+  }
+  for (const [weight, expected] of [...expectedMix].reverse()) {
+    assert.equal(emphasizeColor(mixToken, weight), expected)
+  }
+  for (let round = 0; round < 3; round += 1) {
+    assert.equal(emphasizeColor('#3b82f6', 1), 'rgb(65, 143, 255)')
+    assert.equal(emphasizeColor('#3b82f6', 0.5), 'rgb(62, 137, 255)')
+    assert.equal(emphasizeColor('rgba(80, 112, 221, 0.5)', 1), 'rgba(88, 123, 243, 0.5)')
+    assert.equal(emphasizeColor('color-mix(in srgb, #ff0000 30%, #0000ff)', 1), 'rgb(85, 0, 197)')
+    assert.equal(emphasizeColor('color-mix(in srgb, color-mix(in srgb, #ff0000, #0000ff), #ffffff)', 1), 'rgb(211, 141, 211)')
+  }
+  // unparsable colors stay untouched, then a valid color still resolves
+  assert.equal(emphasizeColor('not-a-color', 0.5), 'not-a-color')
+  assert.equal(emphasizeColor('color-mix(in oklch, #ffffff, #000000)', 1), 'color-mix(in oklch, #ffffff, #000000)')
+  assert.equal(emphasizeColor(mixToken, 0.5), 'rgb(166, 202, 255)')
+
+  // more distinct colors than the bounded cache holds all stay exact,
+  // and an evicted color still resolves correctly when requested again
+  const expectedLift = (r, g, b, weight) => {
+    const lift = 1 + 0.1 * weight
+    return `rgb(${Math.min(255, Math.round(r * lift))}, ${Math.min(255, Math.round(g * lift))}, ${Math.min(255, Math.round(b * lift))})`
+  }
+  const hexOf = (r, g, b) => '#' + [r, g, b].map((channel) => channel.toString(16).padStart(2, '0')).join('')
+  const first = hexOf(1, 2, 3)
+  for (let index = 0; index < 96; index += 1) {
+    const r = index
+    const g = (index * 7) % 256
+    const b = (index * 11) % 256
+    assert.equal(emphasizeColor(hexOf(r, g, b), 1), expectedLift(r, g, b, 1))
+  }
+  assert.equal(emphasizeColor(first, 1), expectedLift(1, 2, 3, 1), 'an evicted color re-parses correctly')
+  assert.equal(emphasizeColor(mixToken, 1), 'rgb(174, 211, 255)', 'color-mix stays correct after cache churn')
 })
 
 test('chart: drawChart renders hoverWeights and one sliding hoverBand', async () => {

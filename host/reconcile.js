@@ -63,19 +63,25 @@ function localDayOfTimestamp(value) {
 /**
  * Inspect lightweight event metadata from `query.listEvents`: every record
  * must carry a finite sequence number and a string type, otherwise the
- * shortcut is unsafe and the caller must read the full snapshot.
+ * shortcut is unsafe and the caller must read the full snapshot. In the same
+ * pass, detect whether any record above `cutoff` can contribute to usage.
  * @param records - listEvents result.
- * @returns `{ ok, maxSeq }`.
+ * @param cutoff - trusted `entry.maxSeq`.
+ * @returns `{ ok, maxSeq, hasNewCountingEvent }`.
  */
-function inspectEventMetadata(records) {
+function inspectEventMetadata(records, cutoff) {
   let maxSeq = null
+  let hasNewCountingEvent = false
   for (const record of records) {
-    if (!isPlainObject(record)) return { ok: false, maxSeq }
-    if (typeof record.seq !== 'number' || !Number.isFinite(record.seq)) return { ok: false, maxSeq }
-    if (typeof record.type !== 'string') return { ok: false, maxSeq }
+    if (!isPlainObject(record)) return { ok: false, maxSeq, hasNewCountingEvent }
+    if (typeof record.seq !== 'number' || !Number.isFinite(record.seq)) {
+      return { ok: false, maxSeq, hasNewCountingEvent }
+    }
+    if (typeof record.type !== 'string') return { ok: false, maxSeq, hasNewCountingEvent }
     maxSeq = maxSeq === null ? record.seq : Math.max(maxSeq, record.seq)
+    if (record.seq > cutoff && COUNTING_EVENT_TYPES.has(record.type)) hasNewCountingEvent = true
   }
-  return { ok: true, maxSeq }
+  return { ok: true, maxSeq, hasNewCountingEvent }
 }
 
 /**
@@ -227,31 +233,20 @@ export async function reconcilePass({
       }
       if (isAborted(signal)) return
       if (!listEventsFailed && Array.isArray(records)) {
-        const meta = inspectEventMetadata(records)
-        if (meta.ok && !looksTruncated(entry, meta.maxSeq)) {
-          const cutoff = entry.maxSeq
-          let needsSnapshot = false
-          for (const record of records) {
-            if (record.seq <= cutoff) continue
-            if (COUNTING_EVENT_TYPES.has(record.type)) {
-              needsSnapshot = true
-              break
+        const meta = inspectEventMetadata(records, entry.maxSeq)
+        if (meta.ok && !looksTruncated(entry, meta.maxSeq) && !meta.hasNewCountingEvent) {
+          result.metadata[sessionId] = {
+            updatedAt: updatedAt === null ? entry.updatedAt : updatedAt,
+            maxSeq: meta.maxSeq === null ? entry.maxSeq : meta.maxSeq,
+          }
+          if (typeof onMetadata === 'function') {
+            try {
+              onMetadata(sessionId, result.metadata[sessionId])
+            } catch (error) {
+              log('incremental metadata callback failed', sessionId, error)
             }
           }
-          if (!needsSnapshot) {
-            result.metadata[sessionId] = {
-              updatedAt: updatedAt === null ? entry.updatedAt : updatedAt,
-              maxSeq: meta.maxSeq === null ? entry.maxSeq : meta.maxSeq,
-            }
-            if (typeof onMetadata === 'function') {
-              try {
-                onMetadata(sessionId, result.metadata[sessionId])
-              } catch (error) {
-                log('incremental metadata callback failed', sessionId, error)
-              }
-            }
-            return
-          }
+          return
         }
       }
     }

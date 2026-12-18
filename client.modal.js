@@ -808,6 +808,9 @@ window.__ModuleLoader__.load({
         const chartCanvasRef = R.useRef(null)
         const chartWidthRef = R.useRef(null)
         const chartHeightRef = R.useRef(null)
+        const chartGeometryRef = R.useRef(null)
+        const chartLabelsRef = R.useRef([])
+        const drawnChartLabelsRef = R.useRef(null)
         const tooltipRef = R.useRef(null)
         const chartBlockRef = R.useRef(null)
         const drawRef = R.useRef(null)
@@ -847,6 +850,28 @@ window.__ModuleLoader__.load({
         const days = ready && Array.isArray(snapshot.days) ? snapshot.days : []
         daysRef.current = days
         const todayKey = ready && typeof snapshot.date === 'string' ? snapshot.date : null
+        // The x-axis labels only depend on the day rows, today's key, the
+        // locale template and the formatter: compute them once per render
+        // instead of on every hover/animation frame (chartXLabels does a
+        // date parse per day). The draw paths read the latest render's labels
+        // from this ref, so data, todayKey and locale changes all pick up
+        // fresh labels.
+        const chartLabels = open ? chartXLabels(days, todayKey, t, format) : []
+        chartLabelsRef.current = chartLabels
+        // Geometry cache: a hover frame or pointer move reuses the layout
+        // computed for the same CSS width/height and days array. A resize or
+        // remeasure changes width/height, and data refreshes replace the days
+        // array, so either invalidates the cache; hidden views never reach
+        // this helper (drawChartCanvas returns before measuring them).
+        const chartGeometryFor = (width, height, list) => {
+          const cached = chartGeometryRef.current
+          if (cached !== null && cached.width === width && cached.height === height && cached.days === list) {
+            return cached.geometry
+          }
+          const geometry = chart.layoutChart(width, height, list)
+          chartGeometryRef.current = { width, height, days: list, geometry }
+          return geometry
+        }
         const dayAmount = (day, field) => (day && typeof day[field] === 'number' && Number.isFinite(day[field]) ? day[field] : 0)
         const sumDays = (field) => days.reduce((sum, day) => sum + dayAmount(day, field), 0)
         const totalTokens = sumDays('tokens')
@@ -904,7 +929,8 @@ window.__ModuleLoader__.load({
           if (!ctx) return
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
           const colors = resolveColors(doc).chart
-          const geometry = chart.layoutChart(width, height, daysRef.current)
+          const geometry = chartGeometryFor(width, height, daysRef.current)
+          const labelsForDraw = chartLabelsRef.current
           // Only remember real layout dimensions; a hidden or unlaid-out
           // canvas must not poison the cache with the fallback values.
           if (measuredWidth > 0 && measuredHeight > 0) {
@@ -915,8 +941,8 @@ window.__ModuleLoader__.load({
             labels: {
               left: (value) => format.formatCompact(value),
               right: (value) => format.formatExact(value),
-            days: chartXLabels(daysRef.current, todayKey, t, format),
-          },
+              days: labelsForDraw,
+            },
             // the highlight rides the animated per-slot weights; the
             // hover store only drives the tooltip's React content
             hoverWeights: hoverAnim.weights.current,
@@ -927,6 +953,7 @@ window.__ModuleLoader__.load({
             colors,
             progress: chartDrawAnim.progress,
           })
+          drawnChartLabelsRef.current = labelsForDraw
         }
 
         const draw = (remeasure = false) => {
@@ -1152,6 +1179,17 @@ window.__ModuleLoader__.load({
           drawChartRef.current = drawChartCanvas
           measureTooltip()
           placeTooltip()
+          // A locale swap can change the x-axis label text without changing
+          // the snapshot or layout deps: repaint when the rendered labels
+          // differ from the ones last drawn (skip the initial open, whose
+          // draw-in/lifecycle effects paint from zero).
+          if (open && loaded && !expanded && drawnChartLabelsRef.current !== null) {
+            const next = chartLabelsRef.current
+            const previous = drawnChartLabelsRef.current
+            const changed = next.length !== previous.length
+              || next.some((label, index) => label !== previous[index])
+            if (changed && typeof drawRef.current === 'function') drawRef.current()
+          }
         })
 
         // Start the chart draw-in when the chart view is actually visible
@@ -1200,6 +1238,9 @@ window.__ModuleLoader__.load({
             detailsStore.reset()
             chartWidthRef.current = null
             chartHeightRef.current = null
+            chartGeometryRef.current = null
+            chartLabelsRef.current = []
+            drawnChartLabelsRef.current = null
             tooltipMetrics.width = TOOLTIP_FALLBACK_WIDTH
             tooltipMetrics.height = TOOLTIP_FALLBACK_HEIGHT
             // the next open resolves theme tokens fresh
@@ -1243,9 +1284,47 @@ window.__ModuleLoader__.load({
             }
             refit()
             if (typeof win.addEventListener === 'function') {
-              win.addEventListener('resize', refit)
+              // Coalesce resize events to at most one refit per animation
+              // frame; without rAF, fall back to running synchronously.
+              let resizeRaf = null
+              let resizeCancel = null
+              const onResize = () => {
+                if (resizeRaf !== null) return
+                const useWindowRaf = typeof win.requestAnimationFrame === 'function'
+                const raf = useWindowRaf
+                  ? win.requestAnimationFrame.bind(win)
+                  : (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null)
+                if (raf === null) {
+                  refit()
+                  return
+                }
+                resizeCancel = useWindowRaf
+                  ? (typeof win.cancelAnimationFrame === 'function' ? win.cancelAnimationFrame.bind(win) : null)
+                  : (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null)
+                try {
+                  resizeRaf = raf(() => {
+                    resizeRaf = null
+                    resizeCancel = null
+                    refit()
+                  })
+                } catch {
+                  resizeRaf = null
+                  resizeCancel = null
+                  refit()
+                }
+              }
+              win.addEventListener('resize', onResize)
               return () => {
-                if (typeof win.removeEventListener === 'function') win.removeEventListener('resize', refit)
+                if (typeof win.removeEventListener === 'function') win.removeEventListener('resize', onResize)
+                if (resizeRaf !== null) {
+                  if (resizeCancel !== null) {
+                    try {
+                      resizeCancel(resizeRaf)
+                    } catch { /* the frame is already gone */ }
+                  }
+                  resizeRaf = null
+                  resizeCancel = null
+                }
               }
             }
             return undefined
@@ -1465,7 +1544,7 @@ window.__ModuleLoader__.load({
               // open draw normally caches this; read once as a fallback.
               pointerState.minTop = tooltipMinTop(target, dialogRef.current)
             }
-            const geometry = chart.layoutChart(width, height, daysRef.current)
+            const geometry = chartGeometryFor(width, height, daysRef.current)
             const hitIndex = chart.hitTestDay(geometry, x)
             hoverStore.set(hitIndex)
             // the highlight rides its own weight animation; the shared

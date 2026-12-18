@@ -256,6 +256,95 @@ test('truncation signs (metadata maxSeq below entry maxSeq or empty metadata) fo
   }
 })
 
+test('counting-type metadata at or below entry.maxSeq does not force a snapshot; later non-counting events update metadata', async () => {
+  const updatedAt = atDay(0, 10).getTime()
+  const readCalls = []
+  const listCalls = []
+  const metadataCalls = []
+  const controller = fakeController([summary('s1', updatedAt)])
+  const query = fakeQuery({
+    snapshots: { s1: { inheritedEventCount: 0, events: [] } },
+    listEvents: [
+      { sessionId: 's1', seq: 1, type: 'assistant/message', time: 1 },
+      { sessionId: 's1', seq: 5, type: 'assistant/message', time: 2 }, // at cutoff, not new
+      { sessionId: 's1', seq: 8, type: 'turn/end', time: 3 },
+    ],
+    calls: readCalls,
+    listCalls,
+  })
+  const result = await reconcilePass({
+    state: baseState({ s1: entry(100, 5, { [TODAY]: { tokens: 50, success: 2, failure: 0 } }) }),
+    mode: 'incremental',
+    controller,
+    query,
+    todayKey: TODAY,
+    onMetadata: (id, meta) => metadataCalls.push([id, meta]),
+  })
+  assert.deepEqual(listCalls, ['s1'])
+  assert.deepEqual(readCalls, [])
+  assert.deepEqual(result.metadata, { s1: { updatedAt, maxSeq: 8 } })
+  assert.deepEqual(metadataCalls, [['s1', { updatedAt, maxSeq: 8 }]])
+  assert.deepEqual(result.sessions, {})
+})
+
+test('a malformed record after a new counting event still falls back to a snapshot read', async () => {
+  const updatedAt = atDay(0, 10).getTime()
+  const readCalls = []
+  const listCalls = []
+  const controller = fakeController([summary('s1', updatedAt)])
+  const query = fakeQuery({
+    snapshots: { s1: { inheritedEventCount: 0, events: [usageEvent(atDay(0, 10), 6, 20)] } },
+    listEvents: [
+      { sessionId: 's1', seq: 6, type: 'assistant/message', time: 1 },
+      { sessionId: 's1', seq: '7', type: 'turn/end', time: 2 },
+    ],
+    calls: readCalls,
+    listCalls,
+  })
+  const result = await reconcilePass({
+    state: baseState({ s1: entry(100, 5, {}) }),
+    mode: 'incremental',
+    controller,
+    query,
+    todayKey: TODAY,
+  })
+  assert.deepEqual(listCalls, ['s1'])
+  assert.deepEqual(readCalls, ['s1'])
+  assert.equal(result.sessions.s1.maxSeq, 6)
+  assert.deepEqual(result.metadata, {})
+})
+
+test('abort while listEvents resolves prevents a snapshot read even when a new counting event exists', async () => {
+  const abort = new AbortController()
+  const updatedAt = atDay(0, 10).getTime()
+  const readCalls = []
+  const controller = fakeController([summary('s1', updatedAt)])
+  const query = fakeQuery({
+    snapshots: { s1: { inheritedEventCount: 0, events: [usageEvent(atDay(0, 10), 6, 20)] } },
+    calls: readCalls,
+  })
+  query.listEvents = async () => {
+    abort.abort()
+    return [
+      { sessionId: 's1', seq: 5, type: 'turn/end', time: 1 },
+      { sessionId: 's1', seq: 6, type: 'assistant/message', time: 2 },
+    ]
+  }
+  const result = await reconcilePass({
+    state: baseState({ s1: entry(100, 5, { [TODAY]: { tokens: 50, success: 2, failure: 0 } }) }),
+    mode: 'incremental',
+    controller,
+    query,
+    todayKey: TODAY,
+    signal: abort.signal,
+  })
+  assert.deepEqual(readCalls, [])
+  assert.equal(result.aborted, true)
+  assert.equal(result.ok, false)
+  assert.deepEqual(result.metadata, {})
+  assert.deepEqual(result.sessions, {})
+})
+
 test('an entry without trusted snapshot metadata (live-created, updatedAt null) never uses the shortcut', async () => {
   const updatedAt = atDay(0, 10).getTime()
   const readCalls = []

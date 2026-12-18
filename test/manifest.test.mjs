@@ -12,8 +12,8 @@ const pkg = readJson('package.json')
 const en = readJson('locale/en.json')
 const zh = readJson('locale/zh.json')
 
-test('package.json declares version 0.4.0 and DSH engine ^0.3.0-rc.3', () => {
-  assert.equal(pkg.version, '0.4.0')
+test('package.json declares version 0.4.1 and DSH engine ^0.3.0-rc.3', () => {
+  assert.equal(pkg.version, '0.4.1')
   assert.deepEqual(pkg.engines, { dsh: '^0.3.0-rc.3' })
 })
 

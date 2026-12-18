@@ -104,6 +104,7 @@ window.__ModuleLoader__.load({
       }
       let timer = null
       let onVisibility = null
+      let requestSeq = 0
 
       function getSnapshot() {
         return snapshot
@@ -135,11 +136,13 @@ window.__ModuleLoader__.load({
       /** One GET; a failure marks the last good value stale and stays put. */
       async function refresh() {
         if (!fetchImpl) return
+        const seq = ++requestSeq
         try {
           const response = await fetchImpl(url, { credentials: 'same-origin', cache: 'no-store' })
           if (!response || response.ok !== true) throw new Error('bad response')
           const body = await response.json()
           if (!body || body.ok !== true) throw new Error('bad body')
+          if (seq !== requestSeq) return
           const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
           const amount = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0)
           emit({
@@ -158,7 +161,9 @@ window.__ModuleLoader__.load({
             stale: false,
           })
         } catch {
-          // keep the previous snapshot; once data exists, flag it as stale
+          // keep the previous snapshot; once data exists, flag it as stale.
+          // An older request must not touch the state owned by a newer one.
+          if (seq !== requestSeq) return
           if (snapshot.status === 'ready') emit({ ...snapshot, stale: true })
         }
       }

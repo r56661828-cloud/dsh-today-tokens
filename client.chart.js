@@ -367,6 +367,35 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Bounded cache of parsed CSS colors, keyed by the trimmed color text.
+     * Theme colors (typically `color-mix(in srgb, ...)`) are re-parsed on
+     * every hover animation frame otherwise; 64 entries is more than enough
+     * for the handful of chart tokens while staying safely bounded.
+     */
+    const COLOR_CHANNELS_CACHE_LIMIT = 64
+    const colorChannelsCache = new Map()
+
+    /** Read a cached parsed color, refreshing its LRU position. */
+    function readColorCache(text) {
+      if (!colorChannelsCache.has(text)) return undefined
+      const value = colorChannelsCache.get(text)
+      colorChannelsCache.delete(text)
+      colorChannelsCache.set(text, value)
+      return value
+    }
+
+    /** Store a parsed color (a private copy) with LRU eviction at the cap. */
+    function writeColorCache(text, channels) {
+      if (colorChannelsCache.has(text)) {
+        colorChannelsCache.delete(text)
+      } else if (colorChannelsCache.size >= COLOR_CHANNELS_CACHE_LIMIT) {
+        const oldest = colorChannelsCache.keys().next().value
+        colorChannelsCache.delete(oldest)
+      }
+      colorChannelsCache.set(text, channels === null ? null : channels.slice())
+    }
+
+    /**
      * Split on top-level commas only (paren-nested functions survive).
      * @param text - the text between a function's parentheses.
      * @returns the trimmed, non-empty top-level parts.
@@ -399,10 +428,7 @@ window.__ModuleLoader__.load({
      * @param color - a CSS color string.
      * @returns the channels, or `null` when unparsable.
      */
-    function parseColorChannels(color) {
-      if (typeof color !== 'string') return null
-      const text = color.trim()
-      if (text === '') return null
+    function parseColorChannelsText(text) {
       const named = NAMED_COLORS[text.toLowerCase()]
       if (named) return named.slice()
       const hex = /^#([0-9a-f]+)$/i.exec(text)
@@ -476,6 +502,23 @@ window.__ModuleLoader__.load({
         return [mixChannel(0), mixChannel(1), mixChannel(2), alpha]
       }
       return null
+    }
+
+    /**
+     * Cached entry point for `parseColorChannelsText`: callers always get
+     * a fresh copy so one caller's mutation can never poison the cache.
+     * @param color - a CSS color string.
+     * @returns the channels, or `null` when unparsable.
+     */
+    function parseColorChannels(color) {
+      if (typeof color !== 'string') return null
+      const text = color.trim()
+      if (text === '') return null
+      const cached = readColorCache(text)
+      if (cached !== undefined) return cached === null ? null : cached.slice()
+      const parsed = parseColorChannelsText(text)
+      writeColorCache(text, parsed)
+      return parsed === null ? null : parsed.slice()
     }
 
     /**

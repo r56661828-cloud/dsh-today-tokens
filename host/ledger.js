@@ -36,30 +36,84 @@ export function localDateKey(date = new Date()) {
   return `${year}-${month}-${day}`
 }
 
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+/** Whether a four-digit proleptic Gregorian year is a leap year. */
+function isLeapYear(year) {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+}
+
 /**
  * Parse a `YYYY-MM-DD` key into its real calendar parts.
  * @param key - candidate day key.
  * @returns `{ year, month, day }`, or `null` for a malformed or impossible date.
  */
 function parseDayKey(key) {
-  if (typeof key !== 'string') return null
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key)
-  if (match === null) return null
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const probe = new Date(0)
-  probe.setUTCHours(0, 0, 0, 0)
-  probe.setUTCFullYear(year, month - 1, day)
-  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) {
-    return null
+  if (typeof key !== 'string' || key.length !== 10) return null
+  if (key.charCodeAt(4) !== 45 || key.charCodeAt(7) !== 45) return null
+  for (let index = 0; index < 10; index += 1) {
+    if (index === 4 || index === 7) continue
+    const code = key.charCodeAt(index)
+    if (code < 48 || code > 57) return null
   }
+  const year = (key.charCodeAt(0) - 48) * 1000
+    + (key.charCodeAt(1) - 48) * 100
+    + (key.charCodeAt(2) - 48) * 10
+    + (key.charCodeAt(3) - 48)
+  const month = (key.charCodeAt(5) - 48) * 10 + (key.charCodeAt(6) - 48)
+  const day = (key.charCodeAt(8) - 48) * 10 + (key.charCodeAt(9) - 48)
+  if (month < 1 || month > 12) return null
+  const maxDay = month === 2 && isLeapYear(year) ? 29 : DAYS_IN_MONTH[month - 1]
+  if (day < 1 || day > maxDay) return null
   return { year, month, day }
 }
 
 /** Whether a value is a real `YYYY-MM-DD` calendar key. */
 export function isDayKey(key) {
   return parseDayKey(key) !== null
+}
+
+/** Days since 1970-01-01 for a proleptic Gregorian calendar date. */
+function daysFromCivil(year, month, day) {
+  const adjustedYear = year - (month <= 2 ? 1 : 0)
+  const era = Math.floor(adjustedYear / 400)
+  const yearOfEra = adjustedYear - era * 400
+  const dayOfYear = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1
+  const dayOfEra = yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear
+  return era * 146097 + dayOfEra - 719468
+}
+
+/** Proleptic Gregorian calendar date for a day count since 1970-01-01. */
+function civilFromDays(dayNumber) {
+  const shifted = dayNumber + 719468
+  const era = Math.floor(shifted / 146097)
+  const dayOfEra = shifted - era * 146097
+  const yearOfEra = Math.floor(
+    (dayOfEra - Math.floor(dayOfEra / 1460) + Math.floor(dayOfEra / 36524) - Math.floor(dayOfEra / 146096)) / 365,
+  )
+  const year = yearOfEra + era * 400
+  const dayOfYear = dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100))
+  const monthPrime = Math.floor((5 * dayOfYear + 2) / 153)
+  const day = dayOfYear - Math.floor((153 * monthPrime + 2) / 5) + 1
+  const month = monthPrime + (monthPrime < 10 ? 3 : -9)
+  return { year: year + (month <= 2 ? 1 : 0), month, day }
+}
+
+/** Render parsed calendar parts as `YYYY-MM-DD`. */
+function formatDayKey(parts) {
+  return `${String(parts.year).padStart(4, '0')}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`
+}
+
+/** Shift parsed calendar parts by whole days, staying within years 0000-9999. */
+function shiftParsedDayKey(parts, delta) {
+  const step = typeof delta === 'number' && Number.isInteger(delta) ? delta : NaN
+  if (!Number.isFinite(step)) return null
+  // A span this large can never land inside 0000..9999; reject it before
+  // the integer day arithmetic loses precision.
+  if (step < -4000000 || step > 4000000) return null
+  const shifted = civilFromDays(daysFromCivil(parts.year, parts.month, parts.day) + step)
+  if (shifted.year < 0 || shifted.year > 9999) return null
+  return formatDayKey(shifted)
 }
 
 /**
@@ -74,16 +128,7 @@ export function isDayKey(key) {
 export function shiftDateKey(dateKey, delta) {
   const parts = parseDayKey(dateKey)
   if (parts === null) return null
-  const step = typeof delta === 'number' && Number.isInteger(delta) ? delta : NaN
-  if (!Number.isFinite(step)) return null
-  const base = new Date(0)
-  base.setUTCHours(0, 0, 0, 0)
-  base.setUTCFullYear(parts.year, parts.month - 1, parts.day)
-  const shifted = new Date(base.getTime() + step * 86400000)
-  if (Number.isNaN(shifted.getTime())) return null
-  const year = shifted.getUTCFullYear()
-  if (year < 0 || year > 9999) return null
-  return `${String(year).padStart(4, '0')}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`
+  return shiftParsedDayKey(parts, delta)
 }
 
 /**
@@ -92,8 +137,9 @@ export function shiftDateKey(dateKey, delta) {
  * @returns `{ fromKey, toKey }`, or `null` when `todayKey` is not a real day.
  */
 export function windowBounds(todayKey = localDateKey()) {
-  if (!isDayKey(todayKey)) return null
-  const fromKey = shiftDateKey(todayKey, -(RECENT_DAYS - 1))
+  const parts = parseDayKey(todayKey)
+  if (parts === null) return null
+  const fromKey = shiftParsedDayKey(parts, -(RECENT_DAYS - 1))
   return fromKey === null ? null : { fromKey, toKey: todayKey }
 }
 
@@ -113,14 +159,23 @@ export function recentWindowKeys(todayKey = localDateKey()) {
 }
 
 /**
+ * Whether a day key is a real day inside precomputed window bounds.
+ * @param dateKey - candidate day key.
+ * @param bounds - inclusive window bounds from `windowBounds`, or `null`.
+ */
+function isInWindowBounds(dateKey, bounds) {
+  if (!bounds || typeof dateKey !== 'string') return false
+  if (dateKey < bounds.fromKey || dateKey > bounds.toKey) return false
+  return isDayKey(dateKey)
+}
+
+/**
  * Whether a day key is a real day inside `[today-6, today]`.
  * @param dateKey - candidate day key.
  * @param todayKey - local today (`YYYY-MM-DD`).
  */
 export function isInWindow(dateKey, todayKey = localDateKey()) {
-  const bounds = windowBounds(todayKey)
-  if (bounds === null || !isDayKey(dateKey)) return false
-  return dateKey >= bounds.fromKey && dateKey <= bounds.toKey
+  return isInWindowBounds(dateKey, windowBounds(todayKey))
 }
 
 /**
@@ -303,14 +358,14 @@ function sanitizeDay(value) {
 /**
  * Sanitize a day map, keeping only real window days with valid values.
  * @param days - raw day map, anything.
- * @param todayKey - local today.
+ * @param bounds - inclusive window bounds from `windowBounds`.
  * @returns a fresh day map (never the input).
  */
-function sanitizeDayMap(days, todayKey) {
+function sanitizeDayMap(days, bounds) {
   const cleaned = {}
   if (!isPlainObject(days)) return cleaned
   for (const key of Object.keys(days)) {
-    if (!isInWindow(key, todayKey)) continue
+    if (!isInWindowBounds(key, bounds)) continue
     const day = sanitizeDay(days[key])
     if (day !== null) cleaned[key] = day
   }
@@ -321,12 +376,12 @@ function sanitizeDayMap(days, todayKey) {
  * Normalize one v5 session partition and drop entries with neither window
  * days nor an updatedAt inside the window.
  * @param value - raw session entry.
- * @param todayKey - local today.
+ * @param bounds - inclusive window bounds from `windowBounds`.
  * @returns `{ updatedAt, maxSeq, days }`, or `null` when the entry is cleaned.
  */
-function normalizeSessionEntry(value, todayKey) {
+function normalizeSessionEntry(value, bounds) {
   if (!isPlainObject(value)) return null
-  const days = sanitizeDayMap(value.days, todayKey)
+  const days = sanitizeDayMap(value.days, bounds)
   const updatedAt = typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt)
     ? value.updatedAt
     : null
@@ -336,7 +391,7 @@ function normalizeSessionEntry(value, todayKey) {
   let updatedInWindow = false
   if (updatedAt !== null) {
     const date = new Date(updatedAt)
-    updatedInWindow = !Number.isNaN(date.getTime()) && isInWindow(localDateKey(date), todayKey)
+    updatedInWindow = !Number.isNaN(date.getTime()) && isInWindowBounds(localDateKey(date), bounds)
   }
   if (Object.keys(days).length === 0 && !updatedInWindow) return null
   return { updatedAt, maxSeq, days }
@@ -345,14 +400,14 @@ function normalizeSessionEntry(value, todayKey) {
 /**
  * Sanitize a v5 sessions map.
  * @param sessions - raw sessions object.
- * @param todayKey - local today.
+ * @param bounds - inclusive window bounds from `windowBounds`.
  */
-function sanitizeSessionsMap(sessions, todayKey) {
+function sanitizeSessionsMap(sessions, bounds) {
   const cleaned = {}
   if (!isPlainObject(sessions)) return cleaned
   for (const id of Object.keys(sessions)) {
     if (id === '' || isUnsafeKey(id)) continue
-    const entry = normalizeSessionEntry(sessions[id], todayKey)
+    const entry = normalizeSessionEntry(sessions[id], bounds)
     if (entry !== null) cleaned[id] = entry
   }
   return cleaned
@@ -365,22 +420,13 @@ function sortedDays(days) {
   return out
 }
 
-/**
- * Derive the aggregate day totals from every session partition and the
- * optional legacy day map. This is the one place the `days` invariant is
- * defined: `days = legacyDays + Σ sessions[*].days` (window dates only).
- * @param sessions - v5 session map.
- * @param legacyDays - optional pre-v5 aggregate day map.
- * @param todayKey - local today.
- * @returns aggregate `{ 'YYYY-MM-DD': { tokens, inputTokens, cacheReadTokens,
- *   cacheWriteTokens, outputTokens, success, failure } }`.
- */
-export function aggregateDays(sessions, legacyDays, todayKey = localDateKey()) {
+/** Derive aggregate day totals using precomputed window bounds. */
+function aggregateDaysWithBounds(sessions, legacyDays, bounds) {
   const days = {}
   const addMap = (dayMap) => {
     if (!isPlainObject(dayMap)) return
     for (const key of Object.keys(dayMap)) {
-      if (!isInWindow(key, todayKey)) continue
+      if (!isInWindowBounds(key, bounds)) continue
       const day = sanitizeDay(dayMap[key])
       if (day === null) continue
       const bucket = days[key] || emptyDay()
@@ -406,18 +452,32 @@ export function aggregateDays(sessions, legacyDays, todayKey = localDateKey()) {
 }
 
 /**
+ * Derive the aggregate day totals from every session partition and the
+ * optional legacy day map. This is the one place the `days` invariant is
+ * defined: `days = legacyDays + Σ sessions[*].days` (window dates only).
+ * @param sessions - v5 session map.
+ * @param legacyDays - optional pre-v5 aggregate day map.
+ * @param todayKey - local today.
+ * @returns aggregate `{ 'YYYY-MM-DD': { tokens, inputTokens, cacheReadTokens,
+ *   cacheWriteTokens, outputTokens, success, failure } }`.
+ */
+export function aggregateDays(sessions, legacyDays, todayKey = localDateKey()) {
+  return aggregateDaysWithBounds(sessions, legacyDays, windowBounds(todayKey))
+}
+
+/**
  * Build a canonical in-memory ledger from sanitized sessions and optional
  * legacy days, deriving its aggregate `days`.
  * @param sessions - sanitized session map.
  * @param legacyDays - optional sanitized legacy day map.
- * @param todayKey - local today.
+ * @param bounds - inclusive window bounds from `windowBounds`.
  */
-function buildLedger(sessions, legacyDays, todayKey) {
+function buildLedger(sessions, legacyDays, bounds) {
   const hasLegacy = isPlainObject(legacyDays) && Object.keys(legacyDays).length > 0
   const ledger = {
     version: LEDGER_VERSION,
     sessions: isPlainObject(sessions) ? sessions : {},
-    days: aggregateDays(sessions, hasLegacy ? legacyDays : undefined, todayKey),
+    days: aggregateDaysWithBounds(sessions, hasLegacy ? legacyDays : undefined, bounds),
   }
   if (hasLegacy) ledger.legacyDays = legacyDays
   return ledger
@@ -434,16 +494,17 @@ export function parseLedgerValue(value, todayKey = localDateKey()) {
   const today = isDayKey(todayKey) ? todayKey : localDateKey()
   const empty = emptyLedger()
   if (!isPlainObject(value)) return { mode: 'corrupt', ledger: empty }
+  const bounds = windowBounds(today)
 
   if (value.version === LEDGER_VERSION) {
     if (!isPlainObject(value.sessions)) return { mode: 'corrupt', ledger: empty }
     if (value.legacyDays !== undefined && !isPlainObject(value.legacyDays)) {
       return { mode: 'corrupt', ledger: empty }
     }
-    const sessions = sanitizeSessionsMap(value.sessions, today)
-    const legacyDays = value.legacyDays !== undefined ? sanitizeDayMap(value.legacyDays, today) : {}
+    const sessions = sanitizeSessionsMap(value.sessions, bounds)
+    const legacyDays = value.legacyDays !== undefined ? sanitizeDayMap(value.legacyDays, bounds) : {}
     const hasLegacy = Object.keys(legacyDays).length > 0
-    const ledger = buildLedger(sessions, hasLegacy ? legacyDays : undefined, today)
+    const ledger = buildLedger(sessions, hasLegacy ? legacyDays : undefined, bounds)
     return { mode: hasLegacy ? 'legacy' : 'v5', ledger }
   }
 
@@ -456,9 +517,9 @@ export function parseLedgerValue(value, todayKey = localDateKey()) {
     // legacyDays into one zero-breakdown legacy day map so the old totals
     // stay servable immediately while the background full rebuild recovers
     // the per-day breakdown from session logs.
-    const sessions = sanitizeSessionsMap(value.sessions, today)
-    const legacyDays = value.legacyDays !== undefined ? sanitizeDayMap(value.legacyDays, today) : {}
-    const aggregate = aggregateDays(sessions, legacyDays, today)
+    const sessions = sanitizeSessionsMap(value.sessions, bounds)
+    const legacyDays = value.legacyDays !== undefined ? sanitizeDayMap(value.legacyDays, bounds) : {}
+    const aggregate = aggregateDaysWithBounds(sessions, legacyDays, bounds)
     // v4 never carried a breakdown: strip any stray detail fields so the
     // migrated legacy totals stay explicitly zero-breakdown.
     for (const key of Object.keys(aggregate)) {
@@ -471,7 +532,7 @@ export function parseLedgerValue(value, todayKey = localDateKey()) {
       }
     }
     const hasLegacy = Object.keys(aggregate).length > 0
-    const ledger = buildLedger({}, hasLegacy ? aggregate : undefined, today)
+    const ledger = buildLedger({}, hasLegacy ? aggregate : undefined, bounds)
     return { mode: 'legacy', ledger }
   }
 
@@ -479,9 +540,9 @@ export function parseLedgerValue(value, todayKey = localDateKey()) {
     || (value.version === undefined && isPlainObject(value.days))
   if (legacyVersion) {
     if (!isPlainObject(value.days)) return { mode: 'corrupt', ledger: empty }
-    const legacyDays = sanitizeDayMap(value.days, today)
+    const legacyDays = sanitizeDayMap(value.days, bounds)
     const hasLegacy = Object.keys(legacyDays).length > 0
-    const ledger = buildLedger({}, hasLegacy ? legacyDays : undefined, today)
+    const ledger = buildLedger({}, hasLegacy ? legacyDays : undefined, bounds)
     return { mode: 'legacy', ledger }
   }
   return { mode: 'corrupt', ledger: empty }
@@ -510,13 +571,17 @@ export function sanitizeLedger(value, todayKey = localDateKey()) {
  */
 export function replaceSessionPartition(ledger, sessionId, entry, todayKey = localDateKey()) {
   const today = isDayKey(todayKey) ? todayKey : localDateKey()
+  return replaceSessionPartitionWithBounds(ledger, sessionId, entry, windowBounds(today))
+}
+
+function replaceSessionPartitionWithBounds(ledger, sessionId, entry, bounds) {
   const source = isPlainObject(ledger) ? ledger : emptyLedger()
   const id = typeof sessionId === 'string' && sessionId !== '' && !isUnsafeKey(sessionId)
     ? sessionId
     : SYNTHETIC_SESSION_ID
   const sessions = { ...(isPlainObject(source.sessions) ? source.sessions : {}) }
   const old = hasOwn(sessions, id) ? sessions[id] : null
-  const normalized = normalizeSessionEntry(entry, today)
+  const normalized = normalizeSessionEntry(entry, bounds)
   if (normalized === null) delete sessions[id]
   else sessions[id] = normalized
 
@@ -524,7 +589,7 @@ export function replaceSessionPartition(ledger, sessionId, entry, todayKey = loc
   const adjust = (dayMap, sign) => {
     if (!isPlainObject(dayMap)) return
     for (const key of Object.keys(dayMap)) {
-      if (!isInWindow(key, today)) continue
+      if (!isInWindowBounds(key, bounds)) continue
       const day = sanitizeDay(dayMap[key])
       if (day === null) continue
       const bucket = isPlainObject(days[key]) ? (sanitizeDay(days[key]) || emptyDay()) : emptyDay()
@@ -542,7 +607,7 @@ export function replaceSessionPartition(ledger, sessionId, entry, todayKey = loc
   adjust(normalized === null ? null : normalized.days, 1)
 
   for (const key of Object.keys(days)) {
-    if (!isInWindow(key, today)) {
+    if (!isInWindowBounds(key, bounds)) {
       delete days[key]
       continue
     }
@@ -604,6 +669,18 @@ export function updateSessionMeta(ledger, sessionId, patch = {}) {
  */
 export function applyLiveUsage(ledger, event, todayKey = localDateKey(), { dedupeSeq = false } = {}) {
   if (!isPlainObject(event)) return ledger
+  const today = isDayKey(todayKey) ? todayKey : localDateKey()
+  return applyLiveUsageWithBounds(ledger, event, windowBounds(today), dedupeSeq)
+}
+
+/**
+ * Apply one already-validated live event using precomputed window bounds.
+ * @param ledger - current v5 ledger.
+ * @param event - plain live usage event.
+ * @param bounds - inclusive window bounds from `windowBounds`.
+ * @param dedupeSeq - whether to skip events at or below the stored maxSeq.
+ */
+function applyLiveUsageWithBounds(ledger, event, bounds, dedupeSeq) {
   const breakdown = {
     inputTokens: isAmount(event.inputTokens) ? event.inputTokens : 0,
     cacheReadTokens: isAmount(event.cacheReadTokens) ? event.cacheReadTokens : 0,
@@ -616,10 +693,9 @@ export function applyLiveUsage(ledger, event, todayKey = localDateKey(), { dedup
   const success = isAmount(event.success) ? event.success : 0
   const failure = isAmount(event.failure) ? event.failure : 0
   if (tokens === 0 && success === 0 && failure === 0) return ledger
-  const today = isDayKey(todayKey) ? todayKey : localDateKey()
   const at = event.at instanceof Date && !Number.isNaN(event.at.getTime()) ? event.at : new Date()
   const dayKey = localDateKey(at)
-  if (!isInWindow(dayKey, today)) return ledger
+  if (!isInWindowBounds(dayKey, bounds)) return ledger
   const id = typeof event.sessionId === 'string' && event.sessionId !== '' && !isUnsafeKey(event.sessionId)
     ? event.sessionId
     : SYNTHETIC_SESSION_ID
@@ -649,7 +725,7 @@ export function applyLiveUsage(ledger, event, todayKey = localDateKey(), { dedup
   const updatedAt = old !== null && typeof old.updatedAt === 'number' && Number.isFinite(old.updatedAt)
     ? old.updatedAt
     : null
-  return replaceSessionPartition(ledger, id, { updatedAt, maxSeq, days }, today)
+  return replaceSessionPartitionWithBounds(ledger, id, { updatedAt, maxSeq, days }, bounds)
 }
 
 /**
@@ -683,6 +759,7 @@ export function applyPendingEvents(
     && snapshotWindow.fromKey <= snapshotWindow.toKey
     ? { fromKey: snapshotWindow.fromKey, toKey: snapshotWindow.toKey }
     : windowBounds(todayKey)
+  const bounds = windowBounds(isDayKey(todayKey) ? todayKey : localDateKey())
   for (const item of pending) {
     if (!isPlainObject(item)) continue
     const id = typeof item.sessionId === 'string' && item.sessionId !== '' ? item.sessionId : null
@@ -697,7 +774,7 @@ export function applyPendingEvents(
         && eventDay >= window.fromKey && eventDay <= window.toKey) continue
     }
     const before = next
-    next = applyLiveUsage(next, {
+    next = applyLiveUsageWithBounds(next, {
       sessionId: id,
       seq: item.seq,
       tokens: item.tokens,
@@ -708,7 +785,7 @@ export function applyPendingEvents(
       success: item.success,
       failure: item.failure,
       at: item.at,
-    }, todayKey)
+    }, bounds, false)
     if (next !== before) changed = true
   }
   return { ledger: next, changed }
@@ -726,18 +803,19 @@ export function applyPendingEvents(
  */
 export function adoptSessionMap(ledger, nextSessions, legacyDays, todayKey = localDateKey()) {
   const today = isDayKey(todayKey) ? todayKey : localDateKey()
-  const sessions = sanitizeSessionsMap(nextSessions, today)
+  const bounds = windowBounds(today)
+  const sessions = sanitizeSessionsMap(nextSessions, bounds)
   const oldSynthetic = isPlainObject(ledger)
     && isPlainObject(ledger.sessions)
     && hasOwn(ledger.sessions, SYNTHETIC_SESSION_ID)
-    ? normalizeSessionEntry(ledger.sessions[SYNTHETIC_SESSION_ID], today)
+    ? normalizeSessionEntry(ledger.sessions[SYNTHETIC_SESSION_ID], bounds)
     : null
   if (oldSynthetic !== null && !hasOwn(sessions, SYNTHETIC_SESSION_ID)) {
     sessions[SYNTHETIC_SESSION_ID] = oldSynthetic
   }
-  const keptLegacy = isPlainObject(legacyDays) ? sanitizeDayMap(legacyDays, today) : undefined
+  const keptLegacy = isPlainObject(legacyDays) ? sanitizeDayMap(legacyDays, bounds) : undefined
   const hasLegacy = keptLegacy !== undefined && Object.keys(keptLegacy).length > 0
-  return buildLedger(sessions, hasLegacy ? keptLegacy : undefined, today)
+  return buildLedger(sessions, hasLegacy ? keptLegacy : undefined, bounds)
 }
 
 /**
@@ -751,12 +829,13 @@ export function adoptSessionMap(ledger, nextSessions, legacyDays, todayKey = loc
  */
 export function pruneLedger(ledger, todayKey = localDateKey()) {
   const today = isDayKey(todayKey) ? todayKey : localDateKey()
-  const sessions = sanitizeSessionsMap(isPlainObject(ledger) ? ledger.sessions : {}, today)
+  const bounds = windowBounds(today)
+  const sessions = sanitizeSessionsMap(isPlainObject(ledger) ? ledger.sessions : {}, bounds)
   const legacyDays = isPlainObject(ledger) && isPlainObject(ledger.legacyDays)
-    ? sanitizeDayMap(ledger.legacyDays, today)
+    ? sanitizeDayMap(ledger.legacyDays, bounds)
     : undefined
   const hasLegacy = legacyDays !== undefined && Object.keys(legacyDays).length > 0
-  return buildLedger(sessions, hasLegacy ? legacyDays : undefined, today)
+  return buildLedger(sessions, hasLegacy ? legacyDays : undefined, bounds)
 }
 
 /**
