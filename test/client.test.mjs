@@ -384,28 +384,28 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-overlay\{[^}]*pointer-events:auto;/)
   assert.match(CSS, /\.dtt-overlay\{[^}]*background:var\(--dsw-alias-bg-mask-1,/)
   assert.match(CSS, /\.dtt-overlay\{[^}]*backdrop-filter:var\(--dsw-mask-blur,/)
-  assert.match(CSS, /\.dtt-dialog\{[^}]*width:min\(1040px,calc\(100vw - 32px\)\)/)
+  assert.match(CSS, /\.dtt-dialog\{[^}]*width:calc\(min\(1040px,calc\(100vw - 32px\)\) \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-dialog\{[^}]*max-height:calc\(100vh - 32px\)/)
   assert.match(CSS, /\.dtt-dialog\{[^}]*overflow:auto/)
   assert.match(CSS, /\.dtt-dialog\{[^}]*background:var\(--dsw-alias-bg-base,/)
   assert.match(CSS, /\.dtt-dialog\{[^}]*box-shadow:var\(--dsw-elevation-prominent,/)
   assert.match(CSS, /color:var\(--dsw-alias-state-warn-primary,var\(--dsw-alias-label-secondary\)\)/)
   // header: larger title, subtitle, and the colored eyebrow dot
-  assert.match(CSS, /\.dtt-modal-title\{[^}]*font-size:26px/)
-  assert.match(CSS, /\.dtt-modal-subtitle\{[^}]*font-size:13\.5px/)
+  assert.match(CSS, /\.dtt-modal-title\{[^}]*font-size:calc\(26px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-modal-subtitle\{[^}]*font-size:calc\(13\.5px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-eyebrow\{[^}]*display:inline-flex/)
   assert.match(CSS, /\.dtt-eyebrow::before\{[^}]*background:var\(--dsw-alias-state-business-primary/)
-  assert.match(CSS, /\.dtt-close-icon\{width:16px;height:16px;flex:none;display:block;/)
+  assert.match(CSS, /\.dtt-close-icon\{width:calc\(16px \* var\(--dtt-fit, 1\)\);height:calc\(16px \* var\(--dtt-fit, 1\)\);flex:none;display:block;/)
   // summary cards: four columns, card chrome from the theme tokens, and
   // every tone colored by its own semantic token (never brand/label)
   assert.match(CSS, /\.dtt-stats\{[^}]*grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/)
-  assert.match(CSS, /\.dtt-stats\{[^}]*gap:14px/)
+  assert.match(CSS, /\.dtt-stats\{[^}]*gap:calc\(14px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-stat\{[^}]*border:1px solid var\(--dsw-alias-border-l1,/)
   assert.match(CSS, /\.dtt-stat\{[^}]*border-radius:16px/)
   assert.match(CSS, /\.dtt-stat\{[^}]*background:var\(--dsw-alias-bg-layer-1,/)
-  assert.match(CSS, /\.dtt-stat-icon\{[^}]*width:32px;height:32px/)
+  assert.match(CSS, /\.dtt-stat-icon\{[^}]*width:calc\(32px \* var\(--dtt-fit, 1\)\);height:calc\(32px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-stat-icon\{[^}]*border-radius:10px/)
-  assert.match(CSS, /\.dtt-stat-value\{[^}]*font-size:30px/)
+  assert.match(CSS, /\.dtt-stat-value\{[^}]*font-size:calc\(30px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-stat-foot\{[^}]*border-top:1px solid var\(--dsw-alias-border-l1,/)
   assert.match(CSS, /\.dtt-tone-tokens \.dtt-stat-icon\{[^}]*color:var\(--dsw-alias-state-business-primary/)
   assert.match(CSS, /\.dtt-tone-tokens \.dtt-stat-icon\{[^}]*background:color-mix\(in srgb,var\(--dsw-alias-state-business-primary[^)]*\) 13%,transparent\)/)
@@ -424,7 +424,7 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-week\{[^}]*border:1px solid var\(--dsw-alias-border-l1,/)
   assert.match(CSS, /\.dtt-week\{[^}]*border-radius:16px/)
   assert.match(CSS, /\.dtt-week\{[^}]*background:var\(--dsw-alias-bg-layer-1,/)
-  assert.match(CSS, /\.dtt-week\{[^}]*padding:20px/)
+  assert.match(CSS, /\.dtt-week\{[^}]*padding:calc\(20px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-week-subtitle\{/)
   // near-7-days views: the chart view (legend + chart/empty) and the
   // details card are mutually exclusive; hiding the chart view keeps its
@@ -438,7 +438,7 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   // dialog padding shrinking on narrow screens
   assert.match(CSS, /@media \(max-width:860px\)\{\.dtt-stats\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);\}\}/)
   assert.match(CSS, /@media \(max-width:520px\)\{[^@]*\.dtt-stats\{grid-template-columns:repeat\(1,minmax\(0,1fr\)\);\}/)
-  assert.match(CSS, /@media \(max-width:520px\)\{[^@]*\.dtt-dialog\{padding:14px;\}/)
+  assert.match(CSS, /@media \(max-width:520px\)\{[^@]*\.dtt-dialog\{padding:calc\(14px \* var\(--dtt-fit, 1\)\);\}/)
   assert.doesNotMatch(CSS, /@media \(max-width:559px\)\{[^@]*\.dtt-chart-canvas/)
   assert.doesNotMatch(CSS, /height:160px/)
   // the stylesheet stays brace-balanced (no orphan closing rule anywhere)
@@ -449,14 +449,14 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-details-card\{[^}]*border-radius:12px/)
   assert.match(CSS, /\.dtt-table th\{[^}]*box-sizing:border-box/)
   assert.match(CSS, /\.dtt-table td\{[^}]*box-sizing:border-box/)
-  assert.match(CSS, /\.dtt-table th\{[^}]*height:30px/)
-  assert.match(CSS, /\.dtt-table th\{[^}]*padding:0 12px/)
-  assert.match(CSS, /\.dtt-table th\{[^}]*font-size:11px/)
+  assert.match(CSS, /\.dtt-table th\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
+  assert.match(CSS, /\.dtt-table th\{[^}]*padding:0 calc\(12px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-table th\{[^}]*font-size:calc\(11px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-table th\{[^}]*color:color-mix\(in srgb,var\(--dsw-alias-label-tertiary\) 78%,transparent\)/)
   assert.match(CSS, /\.dtt-table th\{[^}]*background:color-mix\(in srgb,var\(--dsw-alias-label-primary,#fff\) 2%,transparent\)/)
   assert.match(CSS, /\.dtt-table th\{[^}]*border-bottom:1px solid var\(--dsw-alias-border-l2,/)
-  assert.match(CSS, /\.dtt-table td\{[^}]*height:30px/)
-  assert.match(CSS, /\.dtt-table td\{[^}]*padding:0 12px/)
+  assert.match(CSS, /\.dtt-table td\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
+  assert.match(CSS, /\.dtt-table td\{[^}]*padding:0 calc\(12px \* var\(--dtt-fit, 1\)\)/)
   assert.match(CSS, /\.dtt-table td\{[^}]*border-bottom-color:color-mix\(in srgb,var\(--dsw-alias-border-l2,rgba\(128,128,128,0\.25\)\) 55%,transparent\)/)
   assert.match(CSS, /\.dtt-table td\{[^}]*transition:background-color 130ms ease,box-shadow 130ms ease/)
   assert.match(CSS, /\.dtt-table th\.dtt-th-num\{text-align:end;\}/)
@@ -469,7 +469,7 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   assert.match(CSS, /\.dtt-table tbody tr\.dtt-tr-today td:first-child\{box-shadow:inset 2px 0 0 var\(--dsw-alias-state-business-primary,#3b82f6\);\}/)
   assert.match(CSS, /@media \(hover:hover\)\{\.dtt-table tbody tr:hover td\{background:var\(--dsw-alias-interactive-bg-hover\);\}\.dtt-table tbody tr:hover td:first-child\{box-shadow:inset 2px 0 0 var\(--dsw-alias-state-business-primary,#3b82f6\);\}\}/)
   assert.match(CSS, /\.dtt-table tbody tr:last-child td\{border-bottom:none;\}/)
-  assert.match(CSS, /\.dtt-table tfoot th,\.dtt-table tfoot td\{[^}]*height:30px/)
+  assert.match(CSS, /\.dtt-table tfoot th,\.dtt-table tfoot td\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
   assert.match(CSS, /\.dtt-table tfoot th,\.dtt-table tfoot td\{[^}]*font-weight:600/)
   assert.doesNotMatch(CSS, /\.dtt-table[^{]*\{[^}]*cursor:pointer/)
   assert.match(CSS, /@media \(prefers-reduced-motion:reduce\)\{[^@]*\.dtt-table td\{transition:none;\}/)
@@ -498,8 +498,8 @@ test('css: the overlay modal rides real DSH theme tokens and responds to narrow 
   // behind that inline style
   assert.doesNotMatch(CSS, /\.dtt-tooltip\{[^}]*top:/)
   assert.doesNotMatch(CSS, /\.dtt-tooltip\{[^}]*transform:/)
-  assert.match(CSS, /\.dtt-table\{[^}]*min-width:620px/)
-  assert.match(CSS, /\.dtt-chart-canvas\{[^}]*width:100%;height:272px/)
+  assert.match(CSS, /\.dtt-table\{[^}]*min-width:calc\(620px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-chart-canvas\{[^}]*width:100%;height:var\(--dtt-view-height\)/)
   assert.match(CSS, /\.dtt-legend-swatch\{[^}]*background:var\(--dsw-alias-state-business-primary/)
   assert.match(CSS, /\.dtt-legend-line\{[^}]*border-top:2px solid var\(--dsw-alias-state-done-primary,#7c3aed\)/)
   assert.match(CSS, /\.dtt-table td\{[^}]*font-variant-numeric:tabular-nums/)
@@ -518,9 +518,9 @@ test('css: view-switch icons and equal-height chart / details views', async () =
   const { CHART_HEIGHT } = harness.mods.get('client.modal.js').exports
   // the rendered chart height matches the stylesheet rule
   assert.equal(CHART_HEIGHT, 272)
-  assert.match(CSS, /\.dtt-chart-canvas\{display:block;width:100%;height:272px;\}/)
+  assert.match(CSS, /\.dtt-chart-canvas\{display:block;width:100%;height:var\(--dtt-view-height\);\}/)
   // the switch icon is a static inline SVG: no rotating chevron leftovers
-  assert.match(CSS, /\.dtt-details-icon\{width:12px;height:12px;flex:none;display:block;\}/)
+  assert.match(CSS, /\.dtt-details-icon\{width:calc\(12px \* var\(--dtt-fit, 1\)\);height:calc\(12px \* var\(--dtt-fit, 1\)\);flex:none;display:block;\}/)
   assert.doesNotMatch(CSS, /\.dtt-chevron/)
   assert.doesNotMatch(CSS, /@media \(prefers-reduced-motion:reduce\)\{[^@]*chevron/)
   // Equal-height views: 272px chart canvas vs table (1 header + 7 days +
@@ -532,17 +532,198 @@ test('css: view-switch icons and equal-height chart / details views', async () =
   assert.match(CSS, /\.dtt-week-chart\{width:100%;display:flex;flex-direction:column;[^}]*\}/)
   // the all-zero empty state occupies the same 272px box as the canvas so
   // the dialog height also stays put when toggling a zero week
-  assert.match(CSS, /\.dtt-empty-week\{[^}]*box-sizing:border-box;[^}]*min-height:272px/)
+  assert.match(CSS, /\.dtt-empty-week\{[^}]*box-sizing:border-box;[^}]*min-height:var\(--dtt-view-height\)/)
   assert.match(CSS, /\.dtt-empty-week\{[^}]*display:flex;align-items:center;justify-content:center/)
   // details table geometry: every row (thead, tbody, tfoot) fixed at 30px
   assert.match(CSS, /\.dtt-details-card\{[^}]*border:1px solid var\(--dsw-alias-border-l1,/)
-  assert.match(CSS, /\.dtt-table th\{[^}]*height:30px/)
-  assert.match(CSS, /\.dtt-table td\{[^}]*height:30px/)
-  assert.match(CSS, /\.dtt-table tfoot th,\.dtt-table tfoot td\{[^}]*height:30px/)
+  assert.match(CSS, /\.dtt-details-card\{[^}]*box-sizing:border-box;[^}]*height:var\(--dtt-view-height\)/)
+  assert.match(CSS, /\.dtt-table th\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
+  assert.match(CSS, /\.dtt-table td\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
+  assert.match(CSS, /\.dtt-table tfoot th,\.dtt-table tfoot td\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
   // horizontal scrolling on narrow screens must not grow the card through
   // a layout-taking scrollbar: rows keep 30px and the bar stays hidden
   assert.match(CSS, /\.dtt-details-scroll\{[^}]*overflow-x:auto;[^}]*scrollbar-width:none;/)
   assert.match(CSS, /\.dtt-details-scroll::-webkit-scrollbar\{display:none;\}/)
+})
+
+test('css: --dtt-fit scales the dialog chrome and keeps equal-height views aligned', async () => {
+  const { CSS } = harness.mods.get('client.css.js').exports
+  // default fit is 1 and the view height derives from it
+  assert.match(CSS, /\.dtt-dialog\{[^}]*--dtt-fit:1;/)
+  assert.match(CSS, /\.dtt-dialog\{[^}]*--dtt-view-height:calc\(272px \* var\(--dtt-fit, 1\)\);/)
+  // the dialog width scales as one unit; max-height and overflow stay the
+  // hard viewport bounds (the scrollbar appears only after the 80% floor)
+  assert.match(CSS, /\.dtt-dialog\{[^}]*width:calc\(min\(1040px,calc\(100vw - 32px\)\) \* var\(--dtt-fit, 1\)\);?/)
+  assert.match(CSS, /\.dtt-dialog\{[^}]*max-height:calc\(100vh - 32px\)/)
+  assert.match(CSS, /\.dtt-dialog\{[^}]*overflow:auto/)
+  assert.match(CSS, /\.dtt-dialog\{[^}]*padding:calc\(24px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-dialog\{[^}]*gap:calc\(16px \* var\(--dtt-fit, 1\)\)/)
+  // header, close button and loading chrome scale with the dialog
+  assert.match(CSS, /\.dtt-modal-head\{[^}]*gap:calc\(12px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-modal-heading\{[^}]*gap:calc\(4px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-modal-title\{[^}]*font-size:calc\(26px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-modal-subtitle\{[^}]*font-size:calc\(13\.5px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-close\{[^}]*width:calc\(28px \* var\(--dtt-fit, 1\)\);height:calc\(28px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-close-icon\{[^}]*width:calc\(16px \* var\(--dtt-fit, 1\)\);height:calc\(16px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-loading\{[^}]*min-height:calc\(260px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-loading\{[^}]*gap:calc\(12px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-spinner\{[^}]*width:calc\(24px \* var\(--dtt-fit, 1\)\);height:calc\(24px \* var\(--dtt-fit, 1\)\)/)
+  // summary cards: gaps, padding, typography, icon block and inner SVG
+  assert.match(CSS, /\.dtt-stats\{[^}]*gap:calc\(14px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-stat\{[^}]*padding:calc\(17px \* var\(--dtt-fit, 1\)\) calc\(18px \* var\(--dtt-fit, 1\)\) calc\(16px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-stat-head\{[^}]*gap:calc\(10px \* var\(--dtt-fit, 1\)\);margin-bottom:calc\(13px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-stat-label\{[^}]*font-size:calc\(12\.5px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-stat-icon\{[^}]*flex:0 0 calc\(32px \* var\(--dtt-fit, 1\)\);width:calc\(32px \* var\(--dtt-fit, 1\)\);height:calc\(32px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-stat-icon svg\{width:calc\(18px \* var\(--dtt-fit, 1\)\);height:calc\(18px \* var\(--dtt-fit, 1\)\);\}/)
+  assert.match(CSS, /\.dtt-stat-value\{[^}]*font-size:calc\(30px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-stat-detail\{[^}]*margin-top:calc\(8px \* var\(--dtt-fit, 1\)\);color:var\(--dsw-alias-label-secondary\);font-size:calc\(12px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-stat-foot\{[^}]*margin-top:calc\(10px \* var\(--dtt-fit, 1\)\);padding-top:calc\(10px \* var\(--dtt-fit, 1\)\)/)
+  // week card, header, switch button and legend
+  assert.match(CSS, /\.dtt-week\{[^}]*gap:calc\(12px \* var\(--dtt-fit, 1\)\);padding:calc\(20px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-week-head\{[^}]*gap:calc\(12px \* var\(--dtt-fit, 1\)\) calc\(20px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-week-title\{[^}]*font-size:calc\(15px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-week-subtitle\{[^}]*font-size:calc\(12px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-week-actions\{[^}]*gap:calc\(8px \* var\(--dtt-fit, 1\)\) calc\(16px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-details-btn\{[^}]*gap:calc\(4px \* var\(--dtt-fit, 1\)\);padding:calc\(4px \* var\(--dtt-fit, 1\)\) calc\(6px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-details-btn\{[^}]*font-size:calc\(12px \* var\(--dtt-fit, 1\)\);line-height:calc\(18px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-legend-item\{[^}]*gap:calc\(6px \* var\(--dtt-fit, 1\)\);font-size:calc\(11px \* var\(--dtt-fit, 1\)\)/)
+  // canvas, empty state, details card and table share the scaled view height
+  assert.match(CSS, /\.dtt-chart-canvas\{display:block;width:100%;height:var\(--dtt-view-height\);\}/)
+  assert.match(CSS, /\.dtt-empty-week\{[^}]*min-height:var\(--dtt-view-height\)/)
+  assert.match(CSS, /\.dtt-empty-week\{[^}]*font-size:calc\(13px \* var\(--dtt-fit, 1\)\);line-height:calc\(20px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-details-card\{box-sizing:border-box;height:var\(--dtt-view-height\);overflow:hidden;/)
+  assert.match(CSS, /\.dtt-table\{width:100%;min-width:calc\(620px \* var\(--dtt-fit, 1\)\);border-collapse:collapse;font-size:calc\(12px \* var\(--dtt-fit, 1\)\);line-height:calc\(18px \* var\(--dtt-fit, 1\)\);\}/)
+  assert.match(CSS, /\.dtt-table th\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
+  assert.match(CSS, /\.dtt-table td\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
+  assert.match(CSS, /\.dtt-table tfoot th,\.dtt-table tfoot td\{[^}]*height:calc\(\(var\(--dtt-view-height\) - 2px\) \/ 9\)/)
+  // tooltip and footer scale too
+  assert.match(CSS, /\.dtt-tooltip\{[^}]*padding:calc\(8px \* var\(--dtt-fit, 1\)\) calc\(10px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-tooltip\{[^}]*gap:calc\(2px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-tooltip\{[^}]*font-size:calc\(11px \* var\(--dtt-fit, 1\)\);line-height:calc\(16px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-tooltip-row\{[^}]*gap:calc\(12px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-modal-foot\{[^}]*gap:calc\(4px \* var\(--dtt-fit, 1\)\)/)
+  assert.match(CSS, /\.dtt-meta\{[^}]*gap:calc\(8px \* var\(--dtt-fit, 1\)\)/)
+  // short-viewport media rule is gone; width breakpoints stay and scale too
+  assert.doesNotMatch(CSS, /@media \(max-height:640px\)/)
+  assert.match(CSS, /@media \(max-width:860px\)\{\.dtt-stats\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);\}\}/)
+  assert.match(CSS, /@media \(max-width:520px\)\{[^@]*\.dtt-stats\{grid-template-columns:repeat\(1,minmax\(0,1fr\)\);\}/)
+  assert.match(CSS, /@media \(max-width:520px\)\{[^@]*\.dtt-dialog\{padding:calc\(14px \* var\(--dtt-fit, 1\)\);\}/)
+  assert.match(CSS, /@media \(max-width:520px\)\{[^@]*\.dtt-week\{padding:calc\(16px \* var\(--dtt-fit, 1\)\) calc\(14px \* var\(--dtt-fit, 1\)\);\}/)
+  assert.match(CSS, /@media \(max-width:520px\)\{[^@]*\.dtt-stat\{padding:calc\(15px \* var\(--dtt-fit, 1\)\) calc\(15px \* var\(--dtt-fit, 1\)\) calc\(14px \* var\(--dtt-fit, 1\)\);\}/)
+  assert.match(CSS, /@media \(max-width:520px\)\{[^@]*\.dtt-stat-value\{font-size:calc\(26px \* var\(--dtt-fit, 1\)\);\}/)
+  // at scale=1 the equal-height formula is still exactly 272px:
+  // 9 rows of (272 - 2) / 9 plus the 2px card border
+  const fit = 1
+  const viewHeight = 272 * fit
+  const rowHeight = (viewHeight - 2) / 9
+  assert.equal(rowHeight * 9 + 2, 272)
+})
+
+test('scale: computeFitScale returns the proportional fit with an 80% floor', async () => {
+  const { MIN_FIT_SCALE, computeFitScale } = harness.mods.get('client.modal.js').exports
+  assert.equal(MIN_FIT_SCALE, 0.8)
+  // large viewports stay at 1:1 (available >= natural)
+  assert.equal(computeFitScale(716, 968), 1)
+  assert.equal(computeFitScale(716, 716), 1)
+  // the built-in screen: 864 - 32 = 607 available over ~716 natural
+  assert.equal(computeFitScale(716, 607), 0.847)
+  assert.equal(computeFitScale(716, 607, 0.7), 0.847)
+  // below the floor clamps at 0.8, custom floors are honored
+  assert.equal(computeFitScale(1000, 500), 0.8)
+  assert.equal(computeFitScale(1000, 500, 0.6), 0.6)
+  assert.equal(computeFitScale(716, 1), 0.8)
+  // floor to three decimals leaves a sub-pixel safety margin
+  assert.equal(computeFitScale(1000, 999), 0.999)
+  assert.equal(computeFitScale(3, 2), 0.8)
+  // invalid dimensions return 1
+  for (const bad of [undefined, null, 0, -1, NaN, Infinity, -Infinity, '716', {}]) {
+    assert.equal(computeFitScale(bad, 607), 1, `natural ${String(bad)}`)
+    assert.equal(computeFitScale(716, bad), 1, `available ${String(bad)}`)
+  }
+  // invalid floor falls back to the 80% default
+  assert.equal(computeFitScale(1000, 500, NaN), 0.8)
+  assert.equal(computeFitScale(1000, 500, 0), 0.8)
+})
+
+function makeFitDialog(contentHeight, fixedHeight) {
+  const writes = []
+  const scaleReads = []
+  let scale = 1
+  const dialog = {
+    style: {
+      setProperty(name, value) {
+        if (name !== '--dtt-fit') return
+        writes.push(String(value))
+        const parsed = Number(value)
+        if (Number.isFinite(parsed)) scale = parsed
+      },
+    },
+    get scrollHeight() {
+      scaleReads.push(scale)
+      return fixedHeight + Math.ceil(contentHeight * scale)
+    },
+  }
+  return { dialog, writes, scaleReads }
+}
+
+test('scale: fitDialogToViewport measures at 1, tightens residual overflow, and stops at 0.8', async () => {
+  const { fitDialogToViewport, MIN_FIT_SCALE } = harness.mods.get('client.modal.js').exports
+  // large viewport: natural fits, scale stays 1 and the first read is unscaled
+  const large = makeFitDialog(716, 0)
+  assert.equal(fitDialogToViewport(large.dialog, { innerHeight: 1000 }), 1)
+  assert.deepEqual(large.writes, ['1'])
+  assert.deepEqual(large.scaleReads, [1])
+  // the exact boundary still fits
+  const exact = makeFitDialog(716, 0)
+  assert.equal(fitDialogToViewport(exact.dialog, { innerHeight: 748 }), 1)
+  assert.deepEqual(exact.writes, ['1'])
+  // built-in screen: innerHeight 639 → 607 available; 607/716 floors to 0.847
+  const small = makeFitDialog(716, 0)
+  assert.equal(fitDialogToViewport(small.dialog, { innerHeight: 639 }), 0.847)
+  assert.deepEqual(small.writes, ['1', '0.847'])
+  assert.deepEqual(small.scaleReads, [1, 0.847])
+  // fixed 1px borders keep the CSS boxes from scaling: at 0.847 the content
+  // is 1px too tall, so a second pass tightens to 0.845
+  const residual = makeFitDialog(706, 10)
+  assert.equal(fitDialogToViewport(residual.dialog, { innerHeight: 639 }), 0.845)
+  assert.deepEqual(residual.writes, ['1', '0.847', '0.845'])
+  assert.deepEqual(residual.scaleReads, [1, 0.847, 0.845])
+  // tightening would go below the floor: clamp at 0.8 and stop there even
+  // though the dialog still overflows (the dialog scrolls instead)
+  const floor = makeFitDialog(600, 200)
+  assert.equal(fitDialogToViewport(floor.dialog, { innerHeight: 692 }), MIN_FIT_SCALE)
+  assert.deepEqual(floor.writes, ['1', '0.825', '0.8'])
+  assert.deepEqual(floor.scaleReads, [1, 0.825])
+  assert.ok(floor.dialog.scrollHeight > 692 - 32, 'at the 80% floor residual content scrolls')
+  // a custom lower floor is honored
+  const custom = makeFitDialog(716, 0)
+  assert.equal(fitDialogToViewport(custom.dialog, { innerHeight: 639 }, 0.5), 0.847)
+  assert.equal(fitDialogToViewport(makeFitDialog(1000, 0).dialog, { innerHeight: 500 }, 0.5), 0.5)
+})
+
+test('scale: fitDialogToViewport skips safely without DOM, style or viewport dimensions', async () => {
+  const { fitDialogToViewport } = harness.mods.get('client.modal.js').exports
+  assert.equal(fitDialogToViewport(null, { innerHeight: 639 }), 1)
+  assert.equal(fitDialogToViewport(undefined, { innerHeight: 639 }), 1)
+  assert.equal(fitDialogToViewport({}, { innerHeight: 639 }), 1)
+  assert.equal(fitDialogToViewport({ style: {} }, { innerHeight: 639 }), 1)
+  const noView = makeFitDialog(716, 0)
+  assert.equal(fitDialogToViewport(noView.dialog, null), 1)
+  assert.deepEqual(noView.writes, [])
+  for (const view of [undefined, null, {}, { innerHeight: NaN }, { innerHeight: Infinity }, { innerHeight: '639' }, { innerHeight: 32 }, { innerHeight: 0 }]) {
+    const guarded = makeFitDialog(716, 0)
+    assert.equal(fitDialogToViewport(guarded.dialog, view), 1)
+    assert.deepEqual(guarded.writes, [], 'no write when the viewport is unusable')
+  }
+  // an unmeasurable natural height stays at the unscaled default
+  for (const brokenHeight of [0, -1, NaN, Infinity, '716']) {
+    const broken = {
+      style: { writes: [], setProperty(name, value) { this.writes.push([name, String(value)]) } },
+      scrollHeight: brokenHeight,
+    }
+    assert.equal(fitDialogToViewport(broken, { innerHeight: 639 }), 1)
+    assert.deepEqual(broken.style.writes, [['--dtt-fit', '1']])
+  }
 })
 
 test('store: first round, 15s polling, failure marks stale and keeps the old value, stop cleans up', async (t) => {
@@ -830,6 +1011,8 @@ function createStatefulModalHarness(store, openStore, options = {}) {
   let hookCursor = 0
   const refSlots = []
   const pendingEffects = []
+  const pendingLayoutEffects = []
+  let layoutEffectCalls = 0
   const statefulReact = {
     createElement: harness.react.createElement,
     useSyncExternalStore: harness.react.useSyncExternalStore,
@@ -840,6 +1023,12 @@ function createStatefulModalHarness(store, openStore, options = {}) {
       return refSlots[slot]
     },
     useEffect(fn, deps) { pendingEffects.push({ fn, deps }) },
+  }
+  if (options.layoutEffect) {
+    statefulReact.useLayoutEffect = (fn, deps) => {
+      layoutEffectCalls += 1
+      pendingLayoutEffects.push({ fn, deps })
+    }
   }
   const deps = modalDeps(store, openStore)
   const gaugeCalls = []
@@ -922,7 +1111,27 @@ function createStatefulModalHarness(store, openStore, options = {}) {
     clientHeight: 180,
     getBoundingClientRect: () => ({ width: 560, height: 180, top: 200 }),
   }
+  const dialogMetrics = {
+    contentHeight: options.dialogContentHeight || 0,
+    fixedHeight: options.dialogFixedHeight || 0,
+    scale: 1,
+    writes: [],
+    scaleReads: [],
+  }
+  const dialogStyle = {
+    setProperty(name, value) {
+      if (name !== '--dtt-fit') return
+      const parsed = Number(value)
+      if (Number.isFinite(parsed)) dialogMetrics.scale = parsed
+      dialogMetrics.writes.push(String(value))
+    },
+  }
   const dialog = {
+    style: dialogStyle,
+    get scrollHeight() {
+      dialogMetrics.scaleReads.push(dialogMetrics.scale)
+      return dialogMetrics.fixedHeight + Math.ceil(dialogMetrics.contentHeight * dialogMetrics.scale)
+    },
     clientTop: 0,
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -947,9 +1156,12 @@ function createStatefulModalHarness(store, openStore, options = {}) {
   const render = () => {
     hookCursor = 0
     pendingEffects.length = 0
+    pendingLayoutEffects.length = 0
     const tree = Modal()
     bindRefs(tree)
-    return { tree, effects: pendingEffects.splice(0) }
+    // React runs layout effects before passive effects; the fake React
+    // captures them in separate queues, so prepend them here.
+    return { tree, effects: [...pendingLayoutEffects.splice(0), ...pendingEffects.splice(0)] }
   }
   const effectDeps = []
   const effectCleanups = []
@@ -1050,6 +1262,8 @@ function createStatefulModalHarness(store, openStore, options = {}) {
     canceledRaf,
     resizeCallbacks,
     mutationCallbacks,
+    dialogMetrics,
+    get layoutEffectCalls() { return layoutEffectCalls },
   }
 }
 
@@ -1145,7 +1359,7 @@ test('modal: closed renders nothing; open renders the dashboard cards, chart/det
   // effect rides [open, snapshot, expanded] — every snapshot refresh
   // repaints the canvas even when the success rate is unchanged.
   const withDeps = harness.effects.filter((entry) => entry.deps !== undefined)
-  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [3, 1, 3])
+  assert.deepEqual(withDeps.map((entry) => entry.deps.length), [3, 1, 3, 4])
   assert.equal(withDeps[0].deps[0], true) // open
   assert.equal(withDeps[0].deps[1], true) // loaded
   assert.equal(withDeps[0].deps[2], false) // details expanded (returning replays the draw)
@@ -1153,6 +1367,10 @@ test('modal: closed renders nothing; open renders the dashboard cards, chart/det
   assert.equal(withDeps[2].deps[0], true) // open
   assert.equal(withDeps[2].deps[1], store.getSnapshot()) // the snapshot itself
   assert.equal(withDeps[2].deps[2], false) // details expanded
+  assert.equal(withDeps[3].deps[0], true) // fit: open
+  assert.equal(withDeps[3].deps[1], true) // fit: loaded
+  assert.equal(withDeps[3].deps[2], false) // fit: details expanded
+  assert.equal(withDeps[3].deps[3], store.getSnapshot()) // fit: snapshot refresh
   const withoutDeps = harness.effects.filter((entry) => entry.deps === undefined)
   assert.equal(withoutDeps.length, 1) // only the drawRef sync effect runs every render
 
@@ -2653,6 +2871,161 @@ test('modal: reduced motion returning from details paints the final chart with n
     assert.equal(env.rafCallbacks.size, 0, 'returning under reduced motion schedules no frame')
   } finally {
     env.restore()
+  }
+})
+
+test('modal: fits the dialog on small viewports and refits on details, refresh and resize', async () => {
+  const { createTodayTokensStore } = harness.mods.get('client.store.js').exports
+  const store = createTodayTokensStore({
+    fetchImpl: fakeFetch([
+      { body: { ok: true, date: '2026-12-15', tokens: 100, calls: 4, success: 3, failure: 1, days: WEEK_DAYS } },
+      { body: { ok: true, date: '2026-12-15', tokens: 200, calls: 5, success: 4, failure: 1, days: WEEK_DAYS } },
+    ]),
+  })
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore, { dialogContentHeight: 716 })
+  const savedWindow = globalThis.window
+  const resizeListeners = new Set()
+  globalThis.window = {
+    innerHeight: 639,
+    addEventListener(type, fn) {
+      if (type === 'resize') resizeListeners.add(fn)
+    },
+    removeEventListener(type, fn) {
+      if (type === 'resize') resizeListeners.delete(fn)
+    },
+  }
+  const dispatchResize = () => {
+    for (const listener of [...resizeListeners]) listener()
+  }
+  try {
+    openStore.toggle()
+    // loading → ready: no fit until the loaded dialog content is mounted
+    const loading = env.render()
+    env.runEffects(loading, true)
+    assert.deepEqual(env.dialogMetrics.writes, [], 'loading does not fit yet')
+    assert.equal(resizeListeners.size, 0)
+
+    await store.refresh()
+    const opened = env.render()
+    env.runEffects(opened)
+    assert.equal(resizeListeners.size, 1, 'one resize listener is registered')
+    assert.deepEqual(env.dialogMetrics.writes, ['1', '0.847'], 'measures unscaled then applies the fit')
+    assert.deepEqual(env.dialogMetrics.scaleReads, [1, 0.847])
+    assert.ok(env.chartCalls.length >= 1, 'the chart still paints on open')
+
+    // below the 80% floor the fit clamps at 0.8
+    globalThis.window.innerHeight = 500
+    env.dialogMetrics.writes.length = 0
+    dispatchResize()
+    assert.deepEqual(env.dialogMetrics.writes, ['1', '0.8'])
+
+    // resize refits and explicitly redraws the chart at its new measured size
+    env.chartCanvas.state.clientWidth = 420
+    env.chartCanvas.state.clientHeight = 153
+    const callsBeforeResize = env.chartCalls.length
+    globalThis.window.innerHeight = 639
+    env.dialogMetrics.writes.length = 0
+    dispatchResize()
+    assert.deepEqual(env.dialogMetrics.writes, ['1', '0.847'])
+    assert.ok(env.chartCalls.length > callsBeforeResize, 'fit triggers a redraw')
+    assert.equal(env.chartCalls.at(-1).geometry.width, 420)
+    assert.equal(env.chartCalls.at(-1).geometry.height, 153)
+
+    // large screen: available >= natural keeps scale 1 (unchanged)
+    globalThis.window.innerHeight = 1000
+    env.dialogMetrics.writes.length = 0
+    dispatchResize()
+    assert.deepEqual(env.dialogMetrics.writes, ['1'])
+    assert.equal(env.chartCalls.at(-1).geometry.width, 420)
+
+    // switching to details refits; the listener is replaced, not duplicated
+    globalThis.window.innerHeight = 639
+    const detailsBtn = findTag(opened.tree, 'button')
+      .find((node) => node.props['aria-controls'] === 'dtt-week-body')
+    detailsBtn.props.onClick()
+    const details = env.render()
+    env.dialogMetrics.writes.length = 0
+    env.runEffects(details)
+    assert.deepEqual(env.dialogMetrics.writes, ['1', '0.847'])
+    assert.equal(resizeListeners.size, 1)
+
+    // a polling refresh refits too
+    await store.refresh()
+    const refreshed = env.render()
+    env.dialogMetrics.writes.length = 0
+    env.runEffects(refreshed)
+    assert.deepEqual(env.dialogMetrics.writes, ['1', '0.847'])
+    assert.equal(resizeListeners.size, 1)
+
+    // closing removes the listener; a later resize no longer does anything
+    openStore.close()
+    const closed = env.render()
+    env.runEffects(closed)
+    assert.equal(resizeListeners.size, 0, 'cleanup removes the resize listener')
+    const callsAfterClose = env.chartCalls.length
+    dispatchResize()
+    assert.equal(env.chartCalls.length, callsAfterClose)
+
+    // reopening with data already loaded fits again
+    globalThis.window.innerHeight = 639
+    env.dialogMetrics.writes.length = 0
+    openStore.toggle()
+    const reopened = env.render()
+    env.runEffects(reopened)
+    assert.deepEqual(env.dialogMetrics.writes, ['1', '0.847'])
+    assert.equal(resizeListeners.size, 1)
+    openStore.close()
+    env.runEffects(env.render())
+  } finally {
+    env.restore()
+    if (savedWindow === undefined) delete globalThis.window
+    else globalThis.window = savedWindow
+  }
+})
+
+test('modal: fit prefers useLayoutEffect and degrades safely without viewport dimensions', async () => {
+  const store = await createReadyStoreWithDays()
+  const openStore = makeOpenStore()
+  const env = createStatefulModalHarness(store, openStore, {
+    layoutEffect: true,
+    dialogContentHeight: 716,
+  })
+  const savedWindow = globalThis.window
+  globalThis.window = {
+    innerHeight: 639,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }
+  try {
+    openStore.toggle()
+    const opened = env.render()
+    assert.equal(env.layoutEffectCalls, 1, 'the fit hook chose useLayoutEffect')
+    env.runEffects(opened, true)
+    assert.deepEqual(env.dialogMetrics.writes, ['1', '0.847'])
+
+    // a viewport without innerHeight or listener APIs is skipped safely
+    globalThis.window = {}
+    openStore.close()
+    const closed = env.render()
+    assert.doesNotThrow(() => env.runEffects(closed))
+    env.dialogMetrics.writes.length = 0
+    openStore.toggle()
+    const reopened = env.render()
+    assert.doesNotThrow(() => env.runEffects(reopened))
+    assert.deepEqual(env.dialogMetrics.writes, [], 'no fit write without a usable viewport')
+
+    // no window at all (non-DOM environment) is just as safe
+    openStore.close()
+    env.runEffects(env.render())
+    delete globalThis.window
+    openStore.toggle()
+    const noWindow = env.render()
+    assert.doesNotThrow(() => env.runEffects(noWindow))
+  } finally {
+    env.restore()
+    if (savedWindow === undefined) delete globalThis.window
+    else globalThis.window = savedWindow
   }
 })
 

@@ -20,15 +20,26 @@ window.__ModuleLoader__.load({
   chunk: 'client.modal.js',
   factory() {
     /**
-     * Rendered chart height in CSS pixels (matches the CSS rule). 272px is
-     * the details card height too: 1 header + 7 day rows + 1 total row at
-     * 30px each plus the 2px card border, so toggling chart/details keeps
-     * the dialog height fixed.
+     * Base chart height in CSS pixels (the actual canvas is measured from
+     * layout and scaled by CSS `--dtt-view-height` = this × `--dtt-fit`).
+     * 272px is the details card height too: 1 header + 7 day rows + 1
+     * total row at 30px each plus the 2px card border at scale 1, so
+     * toggling chart/details keeps the dialog height fixed at any scale.
      */
     const CHART_HEIGHT = 272
 
     /** Default chart width when the canvas has not been measured yet. */
     const CHART_DEFAULT_WIDTH = 320
+
+    /**
+     * Lowest scale the adaptive dialog fit may apply. At this floor the
+     * dialog stops shrinking and lets its existing `overflow:auto` scroll
+     * if the content still overflows the viewport.
+     */
+    const MIN_FIT_SCALE = 0.8
+
+    /** Reserved viewport height around the dialog, matching its 32px CSS margin. */
+    const FIT_VIEWPORT_MARGIN = 32
 
     /** The week view container's id, the switch button's `aria-controls` target. */
     const WEEK_BODY_ID = 'dtt-week-body'
@@ -44,6 +55,90 @@ window.__ModuleLoader__.load({
 
     /** Safety margin between the tooltip and the visible dialog top edge. */
     const TOOLTIP_DIALOG_MARGIN = 4
+
+    /**
+     * Normalize a caller-supplied minimum scale: finite values in (0, 1]
+     * are honored, anything else falls back to the 80% default.
+     * @param minScale - requested floor.
+     */
+    function normalizeMinScale(minScale) {
+      if (typeof minScale === 'number' && Number.isFinite(minScale) && minScale > 0 && minScale <= 1) {
+        return minScale
+      }
+      return MIN_FIT_SCALE
+    }
+
+    /**
+     * The scale that fits `naturalHeight` into `availableHeight`, floored
+     * to three decimals for a sub-pixel safety margin and clamped at the
+     * minimum scale. Invalid dimensions (or an already-fitting dialog)
+     * yield 1 (unchanged).
+     * @param naturalHeight - the dialog's unscaled height in CSS pixels.
+     * @param availableHeight - usable viewport height in CSS pixels.
+     * @param minScale - lower bound, default `MIN_FIT_SCALE`.
+     * @returns scale in `[minScale, 1]`, or 1 for invalid input.
+     */
+    function computeFitScale(naturalHeight, availableHeight, minScale = MIN_FIT_SCALE) {
+      if (typeof naturalHeight !== 'number' || !Number.isFinite(naturalHeight) || naturalHeight <= 0) return 1
+      if (typeof availableHeight !== 'number' || !Number.isFinite(availableHeight) || availableHeight <= 0) return 1
+      if (availableHeight >= naturalHeight) return 1
+      const floor = normalizeMinScale(minScale)
+      const scaled = Math.floor((availableHeight / naturalHeight) * 1000) / 1000
+      return Math.max(floor, scaled)
+    }
+
+    /**
+     * Fit the open dialog to the current viewport by setting its
+     * `--dtt-fit` custom property. Measures the natural height at fit 1,
+     * applies the computed scale, then tightens up to twice if fixed 1px
+     * borders still leave residual overflow; stops at the minimum scale so
+     * the dialog's own scroll takes over. Safe on missing DOM/viewport.
+     * @param dialog - the `.dtt-dialog` element.
+     * @param view - the window-like object exposing `innerHeight`.
+     * @param minScale - lower bound, default `MIN_FIT_SCALE`.
+     * @returns the final applied scale (1 when skipped).
+     */
+    function fitDialogToViewport(dialog, view, minScale = MIN_FIT_SCALE) {
+      if (!dialog || typeof dialog !== 'object') return 1
+      const style = dialog.style
+      if (!style || typeof style !== 'object' || typeof style.setProperty !== 'function') return 1
+      if (!view || typeof view !== 'object') return 1
+      const innerHeight = view.innerHeight
+      if (typeof innerHeight !== 'number' || !Number.isFinite(innerHeight)) return 1
+      const available = innerHeight - FIT_VIEWPORT_MARGIN
+      if (!(available > 0)) return 1
+      const floor = normalizeMinScale(minScale)
+      const apply = (value) => {
+        try {
+          style.setProperty('--dtt-fit', String(value))
+          return true
+        } catch {
+          return false
+        }
+      }
+      // Measure the unscaled natural height every time.
+      if (!apply(1)) return 1
+      const natural = dialog.scrollHeight
+      if (typeof natural !== 'number' || !Number.isFinite(natural) || natural <= 0) return 1
+      let scale = computeFitScale(natural, available, floor)
+      if (scale !== 1 && !apply(scale)) return 1
+      // Fixed 1px borders do not scale, so the proportional estimate can
+      // leave a pixel or two of overflow; tighten at most twice and never
+      // below the floor.
+      if (scale < 1) {
+        for (let pass = 0; pass < 2; pass += 1) {
+          if (!(scale > floor)) break
+          const actual = dialog.scrollHeight
+          if (typeof actual !== 'number' || !Number.isFinite(actual) || actual <= 0) break
+          if (actual <= available) break
+          const next = Math.max(floor, Math.floor((scale * available / actual) * 1000) / 1000)
+          if (!(next < scale)) break
+          scale = next
+          if (!apply(scale)) return 1
+        }
+      }
+      return scale
+    }
 
     /**
      * A tiny external store for one nullable index (the hovered chart day),
@@ -555,6 +650,11 @@ window.__ModuleLoader__.load({
       const t = deps.t
       const gauge = deps.gauge
       const chart = deps.chart
+      // Prefer a layout effect so the first painted frame already carries
+      // the fitted scale; older/fake React stand-ins may only have useEffect.
+      const useFitEffect = typeof R.useLayoutEffect === 'function'
+        ? R.useLayoutEffect
+        : (typeof R.useEffect === 'function' ? R.useEffect : null)
 
       // Per-component hover and details state, shaped as external stores so
       // the render can subscribe without local React state. They reset when
@@ -1056,6 +1156,38 @@ window.__ModuleLoader__.load({
           return undefined
         }, [open, snapshot, expanded])
 
+        // Adaptive fit: measure the unscaled dialog against the viewport
+        // (100vh - 32px, matching max-height) and apply one --dtt-fit scale
+        // to the dialog chrome. Re-runs on loading → ready, view switches,
+        // data refreshes and window resize (including moving across displays
+        // with different scale factors). No window/no dimensions is a no-op.
+        if (typeof useFitEffect === 'function') {
+          useFitEffect(() => {
+            if (!open || !loaded) return undefined
+            const win = typeof window !== 'undefined' ? window : null
+            if (!win) return undefined
+            const refit = () => {
+              fitDialogToViewport(dialogRef.current, win, MIN_FIT_SCALE)
+              // The canvas CSS size changed with the custom property: redraw
+              // at its freshly measured size immediately instead of waiting
+              // for the ResizeObserver tick, keeping the live draw progress.
+              // Use this render's own draw closure (drawRef may still point
+              // at the previous render before the passive sync effect runs).
+              if (drawRef.current) draw(true)
+              measureTooltip()
+              placeTooltip()
+            }
+            refit()
+            if (typeof win.addEventListener === 'function') {
+              win.addEventListener('resize', refit)
+              return () => {
+                if (typeof win.removeEventListener === 'function') win.removeEventListener('resize', refit)
+              }
+            }
+            return undefined
+          }, [open, loaded, expanded, snapshot])
+        }
+
         // the whole surface is inert while closed — not even a wrapper
         if (!open) return null
 
@@ -1479,6 +1611,9 @@ window.__ModuleLoader__.load({
       bandNext,
       TOOLTIP_GAP,
       CHART_HEIGHT,
+      MIN_FIT_SCALE,
+      computeFitScale,
+      fitDialogToViewport,
       WEEK_BODY_ID,
     }
   },
