@@ -1,6 +1,32 @@
 # dsh-today-tokens
 
+> 最简的用量统计：只展示 tokens 统计和请求次数，没有额外的功能。
+
+这是一个**最简统计**插件：只做一件事，把本机所有会话的 tokens 用量和请求次数数清楚，常驻在侧栏，随时看一眼。
+
+- **今天用了多少 tokens**：今日 Token 总量，以及较昨日的变化。
+- **今天发起了多少次请求**：请求数、成功数、失败数，以及由它们得出的成功率。
+- **最近 7 天的走势**：每天一行——tokens、输入（缓存命中 / 未命中）、缓存写入、输出、缓存命中率、请求、成功、失败、成功率，外加 7 日合计。
+
+它刻意不做的事：不做费用或余额估算，不按 provider / model 拆分，也没有任何设置项。没有依赖，没有构建步骤，装上即用。数据全部来自本机的会话记录（启动后在后台对账最近 7 天的会话日志，之后实时累加），除了自己的账本文件不写任何东西；浏览器侧只向 DSH Web 自身请求一个只读接口，不访问任何外部地址。
+
 在 DeepSeek Harness Web GUI 侧边栏底部「⋯ 更多」（账号菜单）正上方显示今日 tokens 用量与请求次数；点击行弹出「用量统计」弹框（今日 Token / 今日请求 / 今日成功率 / 近 7 日 Token 四张摘要卡片 + 近 7 日柱线双轴图表与每日明细表）。
+
+## 安装
+
+需要 DSH `^0.3.0-rc.3`（以 `package.json` 中的 `engines.dsh` 为准）。
+
+```sh
+dsh plugin --profile web add github:r56661828-cloud/dsh-today-tokens
+```
+
+也可以从 Gitee 安装：
+
+```sh
+dsh plugin --profile web add git+https://gitee.com/you-renjun/dsh-today-tokens.git
+```
+
+装完重启 `dsh web`，侧栏底部会出现「今日 tokens」一行。本包没有依赖，也没有构建步骤，不需要 `allowBuilds` 授权。
 
 ## 功能与位置
 
@@ -72,3 +98,7 @@
 - 成功率 = success / (success + failure)，当天无调用时显示 `—`；缓存命中率 = cacheReadTokens / (inputTokens + cacheReadTokens + cacheWriteTokens)，分母为 0 显示 `—`。
 - 对账只覆盖会话日志可追溯的窗口；日志已被宿主清理的旧天按 0 处理。legacyDays 全量重建必须所有候选读取成功才替换，失败期间旧数据与实时事件并存，待重试成功后收敛。
 - 无 sessionId 的实时事件无法从会话日志重建，保存在 `synthetic:live` 分区并在全量重建后继续保留。
+
+## 许可证
+
+[MIT](./LICENSE)
